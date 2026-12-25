@@ -25,7 +25,7 @@ type testedPackage struct {
 	RunRegex        string   `json:"runRegex"`
 }
 
-type testing struct {
+type testOutput struct {
 	UniqueTestCount int                   `json:"uniqueTestCount"`
 	Groups          []*testedPackageGroup `json:"groups"`
 }

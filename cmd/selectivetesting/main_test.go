@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const runMainEnv = "SELECTIVETESTING_RUN_MAIN"
+
+// TestMain lets the test binary stand in for the CLI, so tests exercise real flags and exit codes.
+func TestMain(m *testing.M) {
+	if os.Getenv(runMainEnv) == "1" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// runCLI runs the CLI from inside the demo module.
+func runCLI(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outBuf, errBuf bytes.Buffer
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = filepath.Join("..", "..", "testdata", "demo")
+	cmd.Env = append(os.Environ(), runMainEnv+"=1")
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err = cmd.Run()
+	return outBuf.String(), errBuf.String(), err
+}
+
+type result struct {
+	UniqueTestCount int `json:"uniqueTestCount"`
+	Groups          []struct {
+		Name       string `json:"name"`
+		TestedPkgs []struct {
+			PkgPath  string `json:"pkgPath"`
+			RunRegex string `json:"runRegex"`
+		} `json:"testedPkgs"`
+	} `json:"groups"`
+}
+
+func runJSON(t *testing.T, args ...string) result {
+	t.Helper()
+	stdout, stderr, err := runCLI(t, args...)
+	if err != nil {
+		t.Fatalf("CLI failed: %v\n%s", err, stderr)
+	}
+	var res result
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	return res
+}
+
+func (r result) runRegexes() map[string]string {
+	regexes := make(map[string]string)
+	for _, g := range r.Groups {
+		for _, p := range g.TestedPkgs {
+			regexes[g.Name+":"+p.PkgPath] = p.RunRegex
+		}
+	}
+	return regexes
+}
+
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCLI_Flags(t *testing.T) {
+	res := runJSON(t, "-patterns=./chain, ./chainext", "-depth=2", "chain/leaf.go")
+
+	if res.UniqueTestCount != 3 {
+		t.Errorf("uniqueTestCount = %d, want 3", res.UniqueTestCount)
+	}
+	want := map[string]string{
+		"default:example.com/demo/chain":    "^(TestLeaf|TestMid)$",
+		"default:example.com/demo/chainext": "^TestUseLeaf$",
+	}
+	if got := res.runRegexes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("run regexes = %v, want %v", got, want)
+	}
+}
+
+func TestCLI_FlagsOverrideConfigFile(t *testing.T) {
+	cfgPath := writeConfig(t, `{
+		"patterns": ["./chain"],
+		"depth": 3,
+		"groups": [{"name": "core", "patterns": ["example.com/demo/chain"]}]
+	}`)
+	res := runJSON(t, "-cfgpath="+cfgPath, "-depth=1", "chain/leaf.go")
+
+	want := map[string]string{"core:example.com/demo/chain": "^TestLeaf$"}
+	if got := res.runRegexes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("run regexes = %v, want %v", got, want)
+	}
+}
+
+func TestCLI_MiscUsageBasePath(t *testing.T) {
+	cfgPath := writeConfig(t, `{
+		"patterns": ["./assets"],
+		"miscUsages": [{
+			"regexp": "^<<basepath>>/assets/.+\\.sql$",
+			"usedBy": [{"pkgPath": "example.com/demo/assets", "objNames": ["Query"]}]
+		}]
+	}`)
+	res := runJSON(t, "-cfgpath="+cfgPath, "assets/query.sql")
+
+	want := map[string]string{"default:example.com/demo/assets": "^TestQuery$"}
+	if got := res.runRegexes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("run regexes = %v, want %v", got, want)
+	}
+}
+
+func TestCLI_GoTestRun(t *testing.T) {
+	stdout, stderr, err := runCLI(t, "-patterns=./chain", "-gotestrun", "-gotestargs=-v", "chain/leaf.go")
+	if err != nil {
+		t.Fatalf("CLI failed: %v\n%s", err, stderr)
+	}
+	if !strings.Contains(stdout, "--- PASS: TestLeaf") {
+		t.Errorf("TestLeaf was not run:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "TestOther") {
+		t.Errorf("TestOther was run but is unaffected:\n%s", stdout)
+	}
+}
+
+func TestCLI_GoTestRunWithSeveralArgs(t *testing.T) {
+	t.Skip("known issue: -gotestargs is passed to go test as a single argument")
+
+	stdout, stderr, err := runCLI(t, "-patterns=./chain", "-gotestrun", "-gotestargs=-v -count 2", "chain/leaf.go")
+	if err != nil {
+		t.Fatalf("CLI failed: %v\n%s", err, stderr)
+	}
+	if got := strings.Count(stdout, "--- PASS: TestLeaf"); got != 2 {
+		t.Errorf("TestLeaf ran %d times, want 2:\n%s", got, stdout)
+	}
+}
+
+func TestCLI_OutputEmptyGroupsFlag(t *testing.T) {
+	t.Skip("known issue: the -outputemptygroups flag is ignored, only the config file setting works")
+
+	res := runJSON(t, "-patterns=./chainext", "-outputemptygroups", "chain/leaf.go")
+	if len(res.Groups) != 1 || res.Groups[0].Name != "default" {
+		t.Errorf("groups = %+v, want only an empty default group", res.Groups)
+	}
+}
+
+func TestCLI_DeletedInputFile(t *testing.T) {
+	t.Skip("known issue: input files that no longer exist are rejected")
+
+	if _, stderr, err := runCLI(t, "-patterns=./chain", "chain/deleted.go"); err != nil {
+		t.Errorf("CLI failed on a deleted file: %v\n%s", err, stderr)
+	}
+}

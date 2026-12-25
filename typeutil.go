@@ -4,7 +4,7 @@ import "go/types"
 
 func getUsedTypeNames(t types.Type) []*types.TypeName {
 	typeNames := make([]*types.TypeName, 0)
-	switch ct := t.(type) {
+	switch ct := types.Unalias(t).(type) {
 	case *types.Array:
 		typeNames = append(typeNames, getUsedTypeNames(ct.Elem())...)
 	case *types.Basic:

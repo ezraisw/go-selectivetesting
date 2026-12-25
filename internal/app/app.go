@@ -29,7 +29,7 @@ func Run() error {
 	}
 	if !cfg.GoTest.Run {
 		testedPkgGroups := groupBy(testedPkgs, cfg.Groups, cfg.OutputEmptyGroups)
-		return jsonTo(os.Stdout, cfg.PrettyOutput, testing{
+		return jsonTo(os.Stdout, cfg.PrettyOutput, testOutput{
 			UniqueTestCount: uniqueTestCount,
 			Groups:          testedPkgGroups,
 		})

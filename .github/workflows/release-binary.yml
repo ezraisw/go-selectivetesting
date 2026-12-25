@@ -30,6 +30,6 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goos: ${{ matrix.goos }}
           goarch: ${{ matrix.goarch }}
-          goversion: "1.21.0"
+          goversion: "1.27.4"
           binary_name: selectivetesting
           project_path: "./cmd/selectivetesting"
