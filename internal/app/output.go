@@ -86,12 +86,13 @@ func groupBy(combinedTestedPkgs []*testedPackage, pkgPatternGroups []group, outp
 				continue
 			}
 			for _, pattern := range pkgPatternGroup.Patterns {
-				if !matchPkgPattern(pattern, testedPkg.PkgPath) {
+				if !util.MatchPkgPattern(pattern, testedPkg.PkgPath) {
 					continue
 				}
 				grouped.Add(testedPkg.PkgPath)
 				addToGroup(testedPkgGroups, pkgPatternGroup.Name, testedPkg)
 				empty = false
+				break
 			}
 		}
 		if empty && outputEmptyGroups {
@@ -135,13 +136,6 @@ func groupBy(combinedTestedPkgs []*testedPackage, pkgPatternGroups []group, outp
 	})
 
 	return cleanedTestedPkgGroups
-}
-
-func matchPkgPattern(pkgPattern, pkgPath string) bool {
-	if strings.HasSuffix(pkgPattern, "/...") {
-		return strings.HasPrefix(pkgPath, pkgPattern[:len(pkgPattern)-4])
-	}
-	return pkgPattern == pkgPath
 }
 
 func jsonTo(out io.Writer, prettyOutput bool, content any) error {

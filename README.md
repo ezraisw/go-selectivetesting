@@ -31,7 +31,7 @@ $ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." -depth=10
 - `-depth=<int>`
   Depth of the test search from input files.
 - `-gotestargs=<string>`
-  The arguments to pass to the go test command. The arguments will be put at the end of the command.
+  The arguments to pass to the go test command, separated by spaces. Quote arguments that contain spaces, e.g. `-gotestargs="-v -ldflags='-s -w'"`. The arguments will be put at the end of the command.
 - `-gotestparallel=int`
   Maximum number of parallel go test processes. If not set, it will run the test in series.
 - `-gotestrun`
@@ -109,6 +109,12 @@ A configuration JSON file can also be passed in instead with `-cfgpath=<string>`
   ]
 }
 ```
+
+### Input Files
+
+Input files that no longer exist are treated as deleted, with a warning on stderr. When a Go file is deleted, everything left in its package is treated as changed.
+
+The packages must compile. Otherwise the command fails, since tests could be missed.
 
 ### JSON Output
 

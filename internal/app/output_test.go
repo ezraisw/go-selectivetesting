@@ -102,8 +102,6 @@ func TestGroupBy(t *testing.T) {
 }
 
 func TestGroupBy_OverlappingPatternsListPackageOnce(t *testing.T) {
-	t.Skip("known issue: a package matching two patterns of one group is listed twice")
-
 	got := summarize(groupBy(
 		[]*testedPackage{{PkgPath: "m/api"}},
 		[]group{{Name: "api", Patterns: []string{"m/api", "m/api/..."}}},
@@ -112,31 +110,5 @@ func TestGroupBy_OverlappingPatternsListPackageOnce(t *testing.T) {
 	want := []groupSummary{{"api", []string{"m/api"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("groupBy() = %v, want %v", got, want)
-	}
-}
-
-func TestMatchPkgPattern(t *testing.T) {
-	tests := []struct {
-		pattern, pkgPath string
-		want             bool
-	}{
-		{"m/api", "m/api", true},
-		{"m/api", "m/api/v1", false},
-		{"m/api/...", "m/api", true},
-		{"m/api/...", "m/api/v1", true},
-		{"m/api/...", "m/db", false},
-	}
-	for _, tt := range tests {
-		if got := matchPkgPattern(tt.pattern, tt.pkgPath); got != tt.want {
-			t.Errorf("matchPkgPattern(%q, %q) = %v, want %v", tt.pattern, tt.pkgPath, got, tt.want)
-		}
-	}
-}
-
-func TestMatchPkgPattern_SiblingWithSharedPrefix(t *testing.T) {
-	t.Skip("known issue: recursive patterns match on string prefix, not on path elements")
-
-	if matchPkgPattern("m/api/...", "m/apiextra") {
-		t.Error(`"m/api/..." matched the sibling package "m/apiextra"`)
 	}
 }

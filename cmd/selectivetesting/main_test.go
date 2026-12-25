@@ -141,8 +141,6 @@ func TestCLI_GoTestRun(t *testing.T) {
 }
 
 func TestCLI_GoTestRunWithSeveralArgs(t *testing.T) {
-	t.Skip("known issue: -gotestargs is passed to go test as a single argument")
-
 	stdout, stderr, err := runCLI(t, "-patterns=./chain", "-gotestrun", "-gotestargs=-v -count 2", "chain/leaf.go")
 	if err != nil {
 		t.Fatalf("CLI failed: %v\n%s", err, stderr)
@@ -153,8 +151,6 @@ func TestCLI_GoTestRunWithSeveralArgs(t *testing.T) {
 }
 
 func TestCLI_OutputEmptyGroupsFlag(t *testing.T) {
-	t.Skip("known issue: the -outputemptygroups flag is ignored, only the config file setting works")
-
 	res := runJSON(t, "-patterns=./chainext", "-outputemptygroups", "chain/leaf.go")
 	if len(res.Groups) != 1 || res.Groups[0].Name != "default" {
 		t.Errorf("groups = %+v, want only an empty default group", res.Groups)
@@ -162,9 +158,59 @@ func TestCLI_OutputEmptyGroupsFlag(t *testing.T) {
 }
 
 func TestCLI_DeletedInputFile(t *testing.T) {
-	t.Skip("known issue: input files that no longer exist are rejected")
+	tests := []struct {
+		name, input string
+		want        map[string]string
+	}{
+		{
+			name:  "Go file selects the rest of its package",
+			input: "chainext/deleted.go",
+			want:  map[string]string{"default:example.com/demo/chainext": "^.*"},
+		},
+		{
+			name:  "other file selects nothing by itself",
+			input: "chainext/deleted.sql",
+			want:  map[string]string{},
+		},
+		{
+			name:  "file in a deleted directory",
+			input: "deleted/deleted.go",
+			want:  map[string]string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, stderr, err := runCLI(t, "-patterns=./chainext", tt.input)
+			if err != nil {
+				t.Fatalf("CLI failed: %v\n%s", err, stderr)
+			}
+			var res result
+			if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+				t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+			}
+			if got := res.runRegexes(); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("run regexes = %v, want %v", got, tt.want)
+			}
+			// A mistyped path looks the same as a deleted file, so it must not go unnoticed.
+			if !strings.Contains(stderr, tt.input) {
+				t.Errorf("stderr does not mention %q: %q", tt.input, stderr)
+			}
+		})
+	}
+}
 
-	if _, stderr, err := runCLI(t, "-patterns=./chain", "chain/deleted.go"); err != nil {
-		t.Errorf("CLI failed on a deleted file: %v\n%s", err, stderr)
+func TestCLI_DeletedFileMatchesMiscUsage(t *testing.T) {
+	cfgPath := writeConfig(t, `{
+		"patterns": ["./assets"],
+		"miscUsages": [{
+			"regexp": "\\.sql$",
+			"usedBy": [{"pkgPath": "example.com/demo/assets", "objNames": ["Query"]}]
+		}]
+	}`)
+	res := runJSON(t, "-cfgpath="+cfgPath, "assets/deleted.sql")
+
+	want := map[string]string{"default:example.com/demo/assets": "^TestQuery$"}
+	if got := res.runRegexes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("run regexes = %v, want %v", got, want)
 	}
 }

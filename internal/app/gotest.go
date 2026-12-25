@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 var outMut sync.Mutex
@@ -22,7 +23,49 @@ func (errs multiError) Error() string {
 	return strings.Join(msgs, "\n")
 }
 
+// splitArgs splits args at spaces, except within single or double quotes.
+func splitArgs(args string) ([]string, error) {
+	var (
+		split []string
+		arg   strings.Builder
+		inArg bool
+		quote rune
+	)
+	for _, r := range args {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			arg.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote = r
+			inArg = true
+		case unicode.IsSpace(r):
+			if inArg {
+				split = append(split, arg.String())
+				arg.Reset()
+				inArg = false
+			}
+		default:
+			arg.WriteRune(r)
+			inArg = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unclosed %c in go test arguments: %s", quote, args)
+	}
+	if inArg {
+		split = append(split, arg.String())
+	}
+	return split, nil
+}
+
 func runTests(moduleDir, args string, parallel int, testedPkgs []*testedPackage) error {
+	extraArgs, err := splitArgs(args)
+	if err != nil {
+		return err
+	}
+
 	if parallel < 1 {
 		parallel = 1
 	}
@@ -44,7 +87,8 @@ func runTests(moduleDir, args string, parallel int, testedPkgs []*testedPackage)
 				wg.Done()
 			}()
 
-			cmd := exec.Command("go", "test", testedPkg.PkgPath, "-run", testedPkg.RunRegex, args)
+			cmdArgs := append([]string{"test", testedPkg.PkgPath, "-run", testedPkg.RunRegex}, extraArgs...)
+			cmd := exec.Command("go", cmdArgs...)
 			cmd.Dir = moduleDir
 
 			stderrBuf := &bytes.Buffer{}
