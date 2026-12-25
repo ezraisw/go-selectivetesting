@@ -3,6 +3,7 @@ package selectivetesting
 import (
 	"container/heap"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -134,6 +135,10 @@ func (fa *FileAnalyzer) Load() error {
 		return err
 	}
 
+	if err := fa.packageErrors(pkgs); err != nil {
+		return err
+	}
+
 	for _, pkg := range pkgs {
 		fa.addPkgPath(pkg)
 	}
@@ -149,6 +154,30 @@ func (fa *FileAnalyzer) Load() error {
 	}
 
 	return nil
+}
+
+// packageErrors returns the errors found in the loaded packages and in their dependencies within the base package.
+// Usages in code that does not compile may be missing, which would silently leave out tests.
+func (fa *FileAnalyzer) packageErrors(pkgs []*packages.Package) error {
+	roots := util.SetFrom(pkgs)
+
+	// The test variant of a package repeats the errors of the package itself.
+	seen := util.NewSet[string]()
+
+	var errs []error
+	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
+		if !roots.Has(pkg) && !util.IsSubPackage(fa.basePkg, pkg.PkgPath) {
+			return
+		}
+		for _, err := range pkg.Errors {
+			if seen.Has(err.Error()) {
+				continue
+			}
+			seen.Add(err.Error())
+			errs = append(errs, err)
+		}
+	})
+	return errors.Join(errs...)
 }
 
 func (fa *FileAnalyzer) addPkgPath(pkg *packages.Package) {
@@ -226,7 +255,7 @@ func (fa *FileAnalyzer) searchTopLevelObjects(pkg *packages.Package) {
 
 		// Record test files.
 		if strings.HasSuffix(file.Name(), "_test.go") {
-			if f, ok := defObj.(*types.Func); ok && strings.HasPrefix(f.Name(), "Test") && f.Name() != "TestMain" {
+			if f, ok := defObj.(*types.Func); ok && !isMemberFunc && strings.HasPrefix(f.Name(), "Test") && f.Name() != "TestMain" {
 				fa.testFuncs.Add(f)
 				uniqNames := util.MapGetOrCreate(fa.pkgTestUniqNames, strings.TrimSuffix(pkg.PkgPath, "_test"), func() util.Set[string] {
 					return util.NewSet[string]()
@@ -387,7 +416,7 @@ func (fa *FileAnalyzer) testsFromUsages(testedPkgs map[string]*TestedPackage) {
 			continue
 		}
 
-		if f, ok := def.obj.(*types.Func); ok && fa.testFuncs.Has(f) {
+		for _, f := range fa.testsRunBy(def) {
 			pkg := strings.TrimSuffix(f.Pkg().Path(), "_test")
 
 			testedPkg := util.MapGetOrCreate(testedPkgs, pkg, func() *TestedPackage {
@@ -425,6 +454,52 @@ func (fa *FileAnalyzer) testsFromUsages(testedPkgs map[string]*TestedPackage) {
 	}
 }
 
+// testsRunBy returns the tests to run when def is affected.
+//
+// Methods in test files are often called without a visible usage: test suites call them through reflection and mocks
+// through an interface. For those, it returns the tests that use the receiver type, directly or through other
+// declarations in test files.
+func (fa *FileAnalyzer) testsRunBy(def *definition) []*types.Func {
+	f, ok := def.obj.(*types.Func)
+	if !ok || !strings.HasSuffix(def.fileName, "_test.go") {
+		return nil
+	}
+	if fa.testFuncs.Has(f) {
+		return []*types.Func{f}
+	}
+
+	recv := f.Type().(*types.Signature).Recv()
+	if recv == nil {
+		return nil
+	}
+
+	var tests []*types.Func
+	visited := util.NewSet[string]()
+	var visit func(objName string)
+	visit = func(objName string) {
+		if visited.Has(objName) {
+			return
+		}
+		visited.Add(objName)
+
+		userDef := fa.definitions[objName]
+		if userDef == nil || !strings.HasSuffix(userDef.fileName, "_test.go") {
+			return
+		}
+		if f, ok := userDef.obj.(*types.Func); ok && fa.testFuncs.Has(f) {
+			tests = append(tests, f)
+			return
+		}
+		for userObjName := range userDef.usedByObjNames {
+			visit(userObjName)
+		}
+	}
+	for _, typeName := range getUsedTypeNames(recv.Type()) {
+		visit(types.ObjectString(typeName, nil))
+	}
+	return tests
+}
+
 func (fa *FileAnalyzer) queueUp(addToQueue func(string)) {
 	for notableFileName := range fa.notableFileNames {
 		for objName := range fa.fileObjNames[notableFileName] {
@@ -441,7 +516,7 @@ func (fa *FileAnalyzer) queueUp(addToQueue func(string)) {
 				// Is recursive?
 				if strings.HasSuffix(user.PkgPath, "/...") {
 					for pkgPath, objNames := range fa.pkgObjNames {
-						if !strings.HasPrefix(pkgPath, user.PkgPath[:len(user.PkgPath)-4]) {
+						if !util.MatchPkgPattern(user.PkgPath, pkgPath) {
 							continue
 						}
 						for objName := range objNames {

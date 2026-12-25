@@ -165,7 +165,7 @@ func TestDetermineTests_MiscUsages(t *testing.T) {
 			name:   "recursive",
 			regexp: `\.sql$`,
 			user:   selectivetesting.MiscUser{PkgPath: assetsPkg + "/...", All: true},
-			want:   map[string][]string{"assets": {"*"}, "assets/sub": {"*"}},
+			want:   map[string][]string{"assets": {"*"}, "assets/sub": {"*"}}, // Not the sibling assetsextra.
 		},
 		{
 			name:   "pattern does not match",
@@ -193,15 +193,21 @@ func TestDetermineTests_InterfaceImplementation(t *testing.T) {
 }
 
 func TestDetermineTests_SuiteMethodSelectsRunner(t *testing.T) {
-	t.Skip("known issue: suite methods are selected by name instead of their top-level runner")
-
-	got := selectTests(t, "chain/leaf.go", selectivetesting.WithPatterns("./chain", "./suite"))
-	assertSelected(t, got, map[string][]string{"chain": {"TestLeaf"}, "suite": {"TestRunner"}})
+	tests := []struct {
+		name, changed, chainTest string
+	}{
+		{"test method", "chain/leaf.go", "TestLeaf"},
+		{"setup method", "chain/other.go", "TestOther"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := selectTests(t, tt.changed, selectivetesting.WithPatterns("./chain", "./suite"))
+			assertSelected(t, got, map[string][]string{"chain": {tt.chainTest}, "suite": {"TestRunner"}})
+		})
+	}
 }
 
 func TestLoad_ReportsCompileErrors(t *testing.T) {
-	t.Skip("known issue: package errors are ignored by Load")
-
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/broken\n\ngo 1.21\n")
 	writeFile(t, filepath.Join(dir, "broken.go"), "package broken\n\nfunc Broken() { undefined() }\n")
