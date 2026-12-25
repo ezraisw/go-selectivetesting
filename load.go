@@ -198,6 +198,17 @@ func (l *loaded) folder(pkgPath string) string {
 	return ""
 }
 
+// packageName returns the name of the package with an import path, or "" if it is not loaded.
+func (l *loaded) packageName(path string) string {
+	if path == "C" {
+		return path
+	}
+	if pkgs := l.byPath[path]; len(pkgs) > 0 {
+		return pkgs[0].Name
+	}
+	return ""
+}
+
 // dependents returns the tested packages whose test binary contains the package with the given import path, sorted.
 //
 // This follows packages, not import paths. By import path alone, a package that q only imports in its tests would seem

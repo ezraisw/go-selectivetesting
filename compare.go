@@ -83,8 +83,22 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 			g.new = append(g.new, newFile)
 		}
 	}
-	for _, g := range groups {
-		fa.compareGroup(im, g)
+	changed := changedPaths(files)
+	for key, g := range groups {
+		old := &oldPackage{files: g.old, changed: changed, loaded: fa.loaded}
+		if !key.external {
+			// The two groups share their names.
+			if other := groups[groupKey{key.folder, !key.inTest, false}]; other != nil {
+				old.files = slices.Concat(g.old, other.old)
+			}
+		}
+		for _, pkg := range g.pkgs {
+			// The variant with the most files, which is the one with the test files.
+			if isExternalTest(pkg) == key.external && (old.pkg == nil || len(pkg.GoFiles) > len(old.pkg.GoFiles)) {
+				old.pkg = pkg
+			}
+		}
+		fa.compareGroup(im, g, old)
 	}
 	return done
 }
@@ -99,7 +113,7 @@ func (fa *FileAnalyzer) readOld(ctx *build.Context, file string, content []byte)
 	if included, err := old.MatchFile(filepath.Split(file)); err != nil || !included {
 		return nil, err
 	}
-	source, err := readSource(file, content, fa.packageName)
+	source, err := readSource(file, content, fa.loaded.packageName)
 	if err != nil {
 		return nil, err
 	}
@@ -119,27 +133,22 @@ func (fa *FileAnalyzer) readNew(file string) (*sourceFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		return readSource(f.path, content, fa.packageName) // The graph has it by this path.
+		return readSource(f.path, content, fa.loaded.packageName) // The graph has it by this path.
 	}
 	return nil, nil
 }
 
-// packageName returns the name of the package with an import path, or "" if it is not loaded.
-func (fa *FileAnalyzer) packageName(path string) string {
-	if path == "C" {
-		return path
-	}
-	if pkgs := fa.loaded.byPath[path]; len(pkgs) > 0 {
-		return pkgs[0].Name
-	}
-	return ""
-}
-
 // compareGroup adds what the differences between both versions affect.
-func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup) {
-	unsure := g.usesCgo() || g.isRenamed() || g.startsInOtherOrder() ||
+func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup, old *oldPackage) {
+	unsure := g.usesCgo() || g.isRenamed() ||
 		!slices.Equal(importedPaths(g.old), importedPaths(g.new)) ||
 		!slices.Equal(directives(g.old), directives(g.new))
+
+	variables, inits := g.startsInOtherOrder()
+	unsure = unsure || inits || variables && slices.ContainsFunc(fa.graph.pkgs[testedPackage(g.pkgs[0])], func(d *decl) bool {
+		// It matters what the initializer of another one did before.
+		return d.startup && d.isVar
+	})
 
 	removed := util.NewSet[string]()
 	for _, change := range g.changes() {
@@ -152,7 +161,7 @@ func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup) {
 		}
 		if change.old != nil {
 			// The new version doesn't show what ran at the start.
-			unsure = unsure || change.old.isInitialized()
+			unsure = unsure || old.couldRunCode(change.old)
 			if change.new == nil {
 				unsure = !fa.addRemoved(im, g, change.old) || unsure
 				removed.Add(change.old.names...)
@@ -178,11 +187,18 @@ func (fa *FileAnalyzer) addRemoved(im *impact, g *sourceGroup, d *sourceDecl) bo
 	}
 
 	isMethod := strings.HasPrefix(d.key, "method ")
-	if g.inTest {
-		return !isMethod && d.key != "func TestMain"
+	if g.inTest && (isMethod || d.key == "func TestMain") {
+		return false
 	}
 	if !isMethod {
-		return true
+		// If a type has the name of a function now, "var x = name(1)" is a conversion and doesn't call it any more.
+		isType := slices.ContainsFunc(g.pkgs, func(pkg *packages.Package) bool {
+			return isExternalTest(pkg) == g.external && slices.ContainsFunc(d.names, func(name string) bool {
+				_, ok := pkg.Types.Scope().Lookup(name).(*types.TypeName)
+				return ok
+			})
+		})
+		return !isType || strings.HasPrefix(d.key, "type ")
 	}
 	// Whoever called it needed a value of the receiver type, see addReceiverLinks. It can also have hidden a method of an
 	// embedded type.
@@ -262,11 +278,15 @@ func (fa *FileAnalyzer) addRebound(im *impact, g *sourceGroup, removed util.Set[
 					if !removed.Has(n.Name) || selected[n] || !isFromOutside(pkg, n) {
 						return true
 					}
-					// In the test binary of a package, its ordinary code can get a name from a test file. What is followed from
-					// there would affect other packages too, so take all tests of this one.
-					if d := fa.graph.declAt(n.Pos()); d == nil || g.inTest && !d.inTest {
+					d := fa.graph.declAt(n.Pos())
+					switch {
+					case d == nil,
+						d.isVar, // Its initializer could call a function that is gone.
+						// In the test binary of a package, its ordinary code can get a name from a test file. What is followed
+						// from there would affect other packages too, so take all tests of this one.
+						g.inTest && !d.inTest:
 						sure = false
-					} else {
+					default:
 						im.decls = append(im.decls, d)
 					}
 				}
@@ -379,21 +399,23 @@ func (g *sourceGroup) changes() []declChange {
 // isInitialized reports whether a declaration does something when the program starts: an init function, or a variable
 // with a value.
 func (d *sourceDecl) isInitialized() bool {
-	if spec, ok := d.node.(*ast.ValueSpec); ok {
-		return strings.HasPrefix(d.key, "var ") && len(spec.Values) > 0
+	if d.isVar() {
+		return len(d.node.(*ast.ValueSpec).Values) > 0
 	}
 	return d.key == "func init"
 }
 
-// startsInOtherOrder reports whether what both versions initialize is in another order, or in another file. Go
-// initializes variables file by file, and then runs the init functions.
-func (g *sourceGroup) startsInOtherOrder() bool {
+func (d *sourceDecl) isVar() bool { return strings.HasPrefix(d.key, "var ") }
+
+// startsInOtherOrder reports whether variables with a value, or init functions, that both versions have are in another
+// order, or in another file. Go initializes variables file by file, and then runs the init functions.
+func (g *sourceGroup) startsInOtherOrder() (variables, inits bool) {
 	type step struct{ file, key, print string }
-	steps := func(files []*sourceFile) []step {
+	steps := func(files []*sourceFile, variables bool) []step {
 		var steps []step
 		for _, file := range files {
 			for i := range file.decls {
-				if d := &file.decls[i]; d.isInitialized() {
+				if d := &file.decls[i]; d.isInitialized() && d.isVar() == variables {
 					steps = append(steps, step{filepath.Base(file.name), d.key, d.print})
 				}
 			}
@@ -407,8 +429,11 @@ func (g *sourceGroup) startsInOtherOrder() bool {
 			return !slices.ContainsFunc(others, func(b step) bool { return a.key == b.key && a.print == b.print })
 		})
 	}
-	old, current := steps(g.old), steps(g.new)
-	return !slices.Equal(only(old, current), only(current, old))
+	differ := func(variables bool) bool {
+		old, current := steps(g.old, variables), steps(g.new, variables)
+		return !slices.Equal(only(old, current), only(current, old))
+	}
+	return differ(true), differ(false)
 }
 
 func isSymlink(file string) bool {

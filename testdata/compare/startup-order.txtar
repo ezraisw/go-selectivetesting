@@ -1,0 +1,100 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- runs/runs.go --
+package runs
+
+var y int
+
+var _ = setup()
+
+var X = y
+
+func setup() int { y = 5; return 0 }
+-- runs/runs_test.go --
+package runs
+
+import "testing"
+
+func TestX(t *testing.T) {
+	if X != 5 {
+		t.Fatal(X)
+	}
+}
+
+func TestOther(t *testing.T) {}
+-- safe/safe.go --
+package safe
+
+var y = 5
+
+var X = y
+-- safe/safe_test.go --
+package safe
+
+import "testing"
+
+func TestX(t *testing.T) {
+	if X != 5 {
+		t.Fatal(X)
+	}
+}
+-- intest/p.go --
+package intest
+
+var Log string
+-- intest/init_test.go --
+package intest
+
+func init() { Log += "a" }
+-- intest/p_test.go --
+package intest
+
+import "testing"
+
+func TestLog(t *testing.T) {
+	if Log != "a" {
+		t.Fatal(Log)
+	}
+}
+-- intest/user/u.go --
+package user
+
+import _ "example.com/m/intest"
+-- intest/user/u_test.go --
+package user
+
+import "testing"
+
+func TestU(t *testing.T) {}
+-- @swapped/runs/runs.go --
+package runs
+
+var y int
+
+var X = y
+
+var _ = setup()
+
+func setup() int { y = 5; return 0 }
+-- @movedfile/runs/runs.go --
+package runs
+
+var y int
+
+var _ = setup()
+
+func setup() int { y = 5; return 0 }
+-- @movedfile/runs/earlier.go --
+package runs
+
+var X = y
+-- @safe/safe/safe.go --
+package safe
+
+var X = y
+
+var y = 5
+-- @testfile/intest/init_test.go --
+package intest

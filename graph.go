@@ -31,6 +31,7 @@ type decl struct {
 	inTest   bool     // Declared in a _test.go file.
 	test     bool     // Run by go test.
 	testMain bool
+	isVar    bool
 	startup  bool     // Runs when a program that contains its package starts.
 	unseen   bool     // Called by code that is not in the graph, which any program that contains its package can have.
 	embeds   []string // The patterns of its go:embed directives.
@@ -179,6 +180,7 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 						continue
 					}
 					if d.Tok == token.VAR {
+						added.isVar = true
 						added.startup = canRunCode(pkg.TypesInfo, spec)
 						added.onlyDeclared = len(spec.Values) == 0
 						vars = append(vars, span{spec.Pos(), spec.End(), added})

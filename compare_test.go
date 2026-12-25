@@ -7,6 +7,9 @@ import (
 	"testing"
 )
 
+// everyStartup are the tests in startup.txtar that depend on package p.
+var everyStartup = []string{"m/p.TestFirst", "m/p.TestNumber", "m/p.TestThree", "m/p.TestTimeout", "m/u.TestNames"}
+
 // compareCases says which tests each edit of the modules in testdata/compare selects if the old content of the changed
 // files is known. The format is the one of changeCases.
 var compareCases = map[string]map[string][]string{
@@ -59,6 +62,18 @@ var compareCases = map[string]map[string][]string{
 	"other-rules": {
 		"embedded": {"m/e.TestDoc"},
 		"testdata": {"m/parse.TestNothing", "m/parse.TestParse"},
+	},
+	"startup": {
+		"removed": everyStartup, "changed": everyStartup, "movedfile": everyStartup, "swapped": everyStartup, "constant": everyStartup,
+		"config": {"m/p.TestTimeout"}, "table": {"m/p.TestFirst"}, "check": {},
+	},
+	"startup-order": {
+		"swapped": {"m/runs.TestOther", "m/runs.TestX"}, "movedfile": {"m/runs.TestOther", "m/runs.TestX"}, "safe": {},
+		"testfile": {"m/intest.TestLog"}, // Not the package that imports this one.
+	},
+	"startup-rebound": {
+		"builtin": {"m/p.TestA", "m/p.TestB", "m/u.TestKind", "m/u.TestMin"},
+		"type":    {"m/p.TestA", "m/p.TestB", "m/u.TestKind", "m/u.TestMin"},
 	},
 	"symlinked-file": {
 		// In q, the file is a symlink, which is not compared.

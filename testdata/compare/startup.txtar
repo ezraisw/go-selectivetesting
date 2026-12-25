@@ -1,0 +1,184 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- reg/reg.go --
+package reg
+
+var Names []string
+
+func Add(name string) int { Names = append(Names, name); return len(Names) }
+-- p/config.go --
+package p
+
+type Config struct {
+	Timeout int
+	Next    *Config
+}
+
+type Iface interface{ M() }
+
+type Impl struct{}
+
+func (*Impl) M() {}
+
+var config = Config{Timeout: 5, Next: &Config{Timeout: 6}}
+
+var table = map[string][]Config{"a": {{Timeout: 1}}}
+
+func Timeout() int { return config.Timeout }
+
+func First() int { return table["a"][0].Timeout }
+-- p/checks.go --
+package p
+
+var _ Iface = (*Impl)(nil)
+-- p/first.go --
+package p
+
+import "example.com/m/reg"
+
+func init() { reg.Add("a") }
+
+func init() { reg.Add("b") }
+-- p/second.go --
+package p
+
+import "example.com/m/reg"
+
+func init() { reg.Add("c") }
+-- p/value.go --
+package p
+
+import "example.com/m/reg"
+
+var number = reg.Add("number")
+
+func Number() int { return number }
+
+func add(name string) int { return reg.Add(name) }
+-- p/pair.go --
+package p
+
+var one = 1
+
+var two = 2
+
+func Three() int { return one + two }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func check(t *testing.T, got, want int) {
+	t.Helper()
+	if got != want {
+		t.Fatal(got)
+	}
+}
+
+func TestTimeout(t *testing.T) { check(t, Timeout(), 5) }
+
+func TestFirst(t *testing.T) { check(t, First(), 1) }
+
+func TestThree(t *testing.T) { check(t, Three(), 3) }
+
+func TestNumber(t *testing.T) { check(t, Number(), 1) }
+-- u/u_test.go --
+package u
+
+import (
+	"strings"
+	"testing"
+
+	_ "example.com/m/p"
+	"example.com/m/reg"
+)
+
+func TestNames(t *testing.T) {
+	if got := strings.Join(reg.Names, " "); got != "number a b c" {
+		t.Fatal(got)
+	}
+}
+-- @removed/p/second.go --
+package p
+
+import "example.com/m/reg"
+
+func other() { reg.Add("c") }
+-- @changed/p/second.go --
+package p
+
+import "example.com/m/reg"
+
+func init() { reg.Add("d") }
+-- @movedfile/p/second.go --
+package p
+-- @movedfile/p/earlier.go --
+package p
+
+import "example.com/m/reg"
+
+func init() { reg.Add("c") }
+-- @swapped/p/first.go --
+package p
+
+import "example.com/m/reg"
+
+func init() { reg.Add("b") }
+
+func init() { reg.Add("a") }
+-- @constant/p/value.go --
+package p
+
+import "example.com/m/reg"
+
+var number = 1
+
+func Number() int { return number }
+
+func add(name string) int { return reg.Add(name) }
+-- @config/p/config.go --
+package p
+
+type Config struct {
+	Timeout int
+	Next    *Config
+}
+
+type Iface interface{ M() }
+
+type Impl struct{}
+
+func (*Impl) M() {}
+
+var config = Config{Timeout: 7, Next: &Config{Timeout: 6}}
+
+var table = map[string][]Config{"a": {{Timeout: 1}}}
+
+func Timeout() int { return config.Timeout }
+
+func First() int { return table["a"][0].Timeout }
+-- @table/p/config.go --
+package p
+
+type Config struct {
+	Timeout int
+	Next    *Config
+}
+
+type Iface interface{ M() }
+
+type Impl struct{}
+
+func (*Impl) M() {}
+
+var config = Config{Timeout: 5, Next: &Config{Timeout: 6}}
+
+var table = map[string][]Config{"a": {{Timeout: 2}}}
+
+func Timeout() int { return config.Timeout }
+
+func First() int { return table["a"][0].Timeout }
+-- @check/p/checks.go --
+package p

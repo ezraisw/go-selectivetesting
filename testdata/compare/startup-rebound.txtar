@@ -1,0 +1,72 @@
+The initializers stay the same, but what they call is gone, and with it what that did.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+var Log string
+-- p/use.go --
+package p
+
+var a = min(1, 2)
+
+var b = Kind("x")
+
+func A() int { return a }
+
+func B() Kind2 { return Kind2(b) }
+
+type Kind2 string
+-- p/min.go --
+package p
+
+func min(x, y int) int { Log += "min"; return x }
+-- p/kind.go --
+package p
+
+func Kind(s string) string { Log += "Kind"; return s }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal(A())
+	}
+}
+
+func TestB(t *testing.T) {
+	if B() != "x" {
+		t.Fatal(B())
+	}
+}
+-- u/u_test.go --
+package u
+
+import (
+	"strings"
+	"testing"
+
+	"example.com/m/p"
+)
+
+func TestMin(t *testing.T) {
+	if !strings.Contains(p.Log, "min") {
+		t.Fatal(p.Log)
+	}
+}
+
+func TestKind(t *testing.T) {
+	if !strings.Contains(p.Log, "Kind") {
+		t.Fatal(p.Log)
+	}
+}
+-- @builtin/p/min.go --
+package p
+-- @type/p/kind.go --
+package p
+
+type Kind string
