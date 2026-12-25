@@ -1,0 +1,73 @@
+Assembly reads fields and constants from a generated header. If one of them is gone, the package doesn't build any more.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- asm/asm.go --
+package asm
+
+func Second(p *Pair) int64
+
+func Other() int { return 1 }
+-- asm/pair.go --
+package asm
+
+type Pair struct{ A, B int64 }
+-- asm/size.go --
+package asm
+
+const Size = 8
+
+const Unrelated = 1
+-- asm/asm_amd64.s --
+#include "go_asm.h"
+#include "textflag.h"
+
+TEXT ·Second(SB), NOSPLIT, $0-16
+	MOVQ p+0(FP), AX
+	MOVQ Pair_B(AX), AX
+	SUBQ $const_Size, AX
+	MOVQ AX, ret+8(FP)
+	RET
+-- asm/asm_test.go --
+package asm
+
+import "testing"
+
+func TestSecond(t *testing.T) {
+	if Second(&Pair{1, 10}) != 2 {
+		t.Fatal(Second(&Pair{1, 10}))
+	}
+}
+
+func TestOther(t *testing.T) {
+	if Other() != 1 {
+		t.Fatal(Other())
+	}
+}
+-- user/u.go --
+package user
+
+import "example.com/m/asm"
+
+func Other() int { return asm.Other() }
+-- user/u_test.go --
+package user
+
+import "testing"
+
+func TestU(t *testing.T) {
+	if Other() != 1 {
+		t.Fatal(Other())
+	}
+}
+-- @field/asm/pair.go --
+package asm
+
+type Pair struct{ A, C int64 }
+-- @constant/asm/size.go --
+package asm
+
+const Size = "8"
+
+const Unrelated = 1

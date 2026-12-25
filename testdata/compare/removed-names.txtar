@@ -1,0 +1,149 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/min.go --
+package p
+
+func min(a, b int) int { return a + b }
+-- p/max.go --
+package p
+
+func max(a, b int) int { return a + b }
+-- p/use.go --
+package p
+
+func Least(a, b int) int { return min(a, b) }
+
+type T struct{}
+
+func (T) Name() string { return "t" }
+
+func Hello() string { return "hello " + T{}.Name() }
+
+type Named struct{ Label string }
+
+func Label() string { return Named{Label: "x"}.Label }
+-- p/unused.go --
+package p
+
+func unused() {}
+
+func Name() string { return "" }
+
+const Unused = 1
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestLeast(t *testing.T) {
+	if Least(1, 2) != 3 {
+		t.Fatal(Least(1, 2))
+	}
+}
+
+func TestMax(t *testing.T) {
+	if max(1, 2) != 3 {
+		t.Fatal(max(1, 2))
+	}
+}
+
+func TestHello(t *testing.T) {
+	if Hello() != "hello t" {
+		t.Fatal(Hello())
+	}
+}
+-- p/sizes.go --
+package p
+
+func Capacity(s []int) int { return cap(s) }
+
+func Length(s []int) int { return len(s) }
+-- p/cap_test.go --
+package p
+
+// In the test binary of p, this is what Capacity calls.
+func cap(s []int) int { return 7 }
+-- p/capacity_test.go --
+package p
+
+import "testing"
+
+func TestCapacity(t *testing.T) {
+	if Capacity(nil) != 7 {
+		t.Fatal(Capacity(nil))
+	}
+}
+-- p/len_test.go --
+package p_test
+
+func len(s string) int { return 7 }
+-- p/external_test.go --
+package p_test
+
+import (
+	"testing"
+
+	"example.com/m/p"
+)
+
+func TestExternal(t *testing.T) {
+	if len("") != 7 {
+		t.Fatal(len(""))
+	}
+}
+
+func TestLength(t *testing.T) {
+	if p.Length(nil) != 0 {
+		t.Fatal(p.Length(nil))
+	}
+}
+-- u/u.go --
+package u
+
+import "example.com/m/p"
+
+func U() int { return p.Least(1, 2) }
+
+func Sizes() int { return p.Capacity(nil) + p.Length(nil) }
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestU(t *testing.T) {
+	if U() != 3 {
+		t.Fatal(U())
+	}
+}
+
+func TestSizes(t *testing.T) {
+	if Sizes() != 0 {
+		t.Fatal(Sizes())
+	}
+}
+-- @hiddenfromtest/p/cap_test.go --
+package p
+-- @hiddenfromexternal/p/len_test.go --
+package p_test
+-- @builtin/p/min.go --
+package p
+-- @builtinintest/p/max.go --
+package p
+-- @deleted/p/min.go --
+DELETE
+-- @excluded/p/min.go --
+//go:build other
+
+package p
+
+func min(a, b int) int { return a + b }
+-- @unused/p/unused.go --
+package p
+-- @moved/p/min.go --
+package p
+-- @moved/p/more.go --
+package p
+
+func min(a, b int) int { return a + b }

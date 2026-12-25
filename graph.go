@@ -38,6 +38,10 @@ type decl struct {
 
 	// A function without a body or a variable without a value, which go:linkname or assembly can provide.
 	onlyDeclared bool
+
+	// A type or constant that assembly names. It knows the sizes, fields and values from a generated header, so if this
+	// declaration changes, the package may not build any more, with all programs that contain it.
+	inAssembly bool
 }
 
 func (d *decl) addUser(user *decl) {
@@ -56,6 +60,12 @@ type graph struct {
 
 	linked map[string][]*decl // The declarations that the go:linkname directives of a file name. They can be in another.
 	debug  map[string]bool    // The files with a go:debug directive.
+
+	assembly map[string]util.Set[string] // The names in the assembly files of each package, see addAssembly.
+
+	// The import paths of the packages that use a function or variable through go:linkname, by its name, if no declaration
+	// of it is in the graph. Assembly or another go:linkname can provide it. If neither does, their programs don't link.
+	missing map[string][]string
 }
 
 // span is the piece of a file that a declaration takes up.
@@ -73,6 +83,9 @@ func newGraph(l *loaded) *graph {
 
 		linked: make(map[string][]*decl),
 		debug:  make(map[string]bool),
+
+		assembly: make(map[string]util.Set[string]),
+		missing:  make(map[string][]string),
 	}
 
 	ifaceMethods := make(map[string]util.Set[string]) // The names of all interface methods, by tested package.
@@ -97,7 +110,7 @@ func newGraph(l *loaded) *graph {
 	for _, pkg := range l.graph {
 		g.addLinks(pkg, inGraph)
 		g.addReceiverLinks(pkg, ifaceMethods[testedPackage(pkg)])
-		g.addAssemblyLinks(pkg)
+		g.addAssembly(pkg)
 		for _, file := range pkg.Syntax {
 			g.addDirectives(pkg, file)
 		}

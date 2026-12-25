@@ -1,0 +1,137 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/money.go --
+package p
+
+type Money struct{ Cents int }
+-- p/json.go --
+package p
+
+func (Money) MarshalJSON() ([]byte, error) { return []byte(`"money"`), nil }
+-- p/outer.go --
+package p
+
+type Base struct{}
+
+func (Base) Name() string { return "base" }
+
+type Outer struct{ Base }
+-- p/hiding.go --
+package p
+
+func (Outer) Name() string { return "outer" }
+-- p/t.go --
+package p
+
+type T struct{}
+
+type U struct{}
+-- p/alias.go --
+package p
+
+type A = B
+
+type B = T
+-- p/pointer.go --
+package p
+
+type P = *U
+-- p/stringers.go --
+package p
+
+func (A) String() string { return "t" }
+
+func (P) String() string { return "u" }
+-- p/counted.go --
+package p
+
+type Counted struct{}
+-- p/counted_string.go --
+package p
+
+func (Counted) String() string { return "counted" }
+-- p/gone.go --
+package p
+
+type Gone struct{}
+
+func (Gone) M() {}
+-- p/p_test.go --
+package p
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+)
+
+func check(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Fatal(got)
+	}
+}
+
+func TestMoney(t *testing.T) {
+	out, _ := json.Marshal(Money{Cents: 1})
+	check(t, string(out), `"money"`)
+}
+
+func TestOuter(t *testing.T) { check(t, Outer{}.Name(), "outer") }
+
+func TestBase(t *testing.T) { check(t, Base{}.Name(), "base") }
+
+func TestT(t *testing.T) { check(t, fmt.Sprint(T{}), "t") }
+
+func TestU(t *testing.T) { check(t, fmt.Sprint(&U{}), "u") }
+
+func TestCounted(t *testing.T) { check(t, fmt.Sprint(Counted{}), "counted") }
+-- user/u.go --
+package user
+
+import "example.com/m/p"
+
+var Value any = p.Counted{}
+-- user/u_test.go --
+package user
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestCounted(t *testing.T) {
+	if fmt.Sprint(Value) != "counted" {
+		t.Fatal(Value)
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- @marshal/p/json.go --
+package p
+-- @hiding/p/hiding.go --
+package p
+-- @alias/p/stringers.go --
+package p
+
+func (P) String() string { return "u" }
+-- @pointeralias/p/stringers.go --
+package p
+
+func (A) String() string { return "t" }
+-- @withalias/p/stringers.go --
+package p
+
+func (P) String() string { return "u" }
+-- @withalias/p/alias.go --
+package p
+-- @totestfile/p/counted_string.go --
+package p
+-- @totestfile/p/counted_test.go --
+package p
+
+func (Counted) String() string { return "counted" }
+-- @withtype/p/gone.go --
+package p

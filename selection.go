@@ -52,6 +52,9 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 	}
 	for _, d := range im.decls {
 		add(place{d, ""}, 0)
+		if d.inAssembly {
+			fa.addDependentTests(tests, d.pkg)
+		}
 	}
 
 	for _, pkg := range im.packages {

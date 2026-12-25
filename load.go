@@ -177,10 +177,15 @@ func isTestBinary(pkg *packages.Package) bool {
 // testedPackage returns the import path of the package that go test needs to run the tests in pkg: p for p itself, for p
 // built with its tests, and for the external test package p_test.
 func testedPackage(pkg *packages.Package) string {
-	if pkg.ForTest != "" && pkg.PkgPath == pkg.ForTest+"_test" {
+	if isExternalTest(pkg) {
 		return pkg.ForTest
 	}
 	return pkg.PkgPath
+}
+
+// isExternalTest reports whether pkg is the package p_test, in the test files of p.
+func isExternalTest(pkg *packages.Package) bool {
+	return pkg.ForTest != "" && pkg.PkgPath == pkg.ForTest+"_test"
 }
 
 // folder returns the folder of the package with the given import path, or "" if it is not in the graph.

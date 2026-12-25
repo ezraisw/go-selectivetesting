@@ -4,12 +4,14 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -94,6 +96,8 @@ func (g *graph) addDirectives(pkg *packages.Package, file *ast.File) {
 					if len(targets) == 0 && !d.onlyDeclared {
 						// It implements something outside of the graph, so it is unknown who calls it.
 						d.unseen = true
+					} else if len(targets) == 0 {
+						g.addMissing(fields[2], pkg)
 					}
 				}
 			}
@@ -111,8 +115,12 @@ func (g *graph) addOutsideLinks(pkg *packages.Package) {
 					continue
 				}
 				if fields := strings.Fields(comment.Text); len(fields) == 3 {
-					for _, target := range g.linkTargets(fields[2]) {
+					targets := g.linkTargets(fields[2])
+					for _, target := range targets {
 						target.unseen = true
+					}
+					if len(targets) == 0 {
+						g.addMissing(fields[2], pkg)
 					}
 				}
 			}
@@ -131,37 +139,78 @@ func (g *graph) topLevel(pkg, name string) []*decl {
 // linkTargets returns the declarations that a go:linkname directive names, such as "example.com/a.name",
 // "example.com/a.T.method" or "example.com/a.(*T).method".
 func (g *graph) linkTargets(target string) []*decl {
-	// Dots in the last part of the import path can be escaped.
-	target = strings.ReplaceAll(target, "%2e", ".")
+	target = linkName(target)
 	var decls []*decl
 	for pkg := range g.pkgs {
 		if name, ok := strings.CutPrefix(target, pkg+"."); ok {
-			name = strings.NewReplacer("(*", "", ")", "").Replace(name)
 			decls = append(decls, g.topLevel(pkg, name)...)
 		}
 	}
 	return decls
 }
 
-// addAssemblyLinks makes the functions of pkg without a body use every declaration of the package. They are implemented
-// in assembly, which can call any of them.
-func (g *graph) addAssemblyLinks(pkg *packages.Package) {
-	hasAssembly := slices.ContainsFunc(pkg.OtherFiles, func(file string) bool {
-		return strings.EqualFold(filepath.Ext(file), ".s")
-	})
+// linkName returns the target of a go:linkname directive in the form "example.com/a.T.method".
+func linkName(target string) string {
+	// Dots in the last part of the import path can be escaped.
+	return strings.NewReplacer("%2e", ".", "(*", "", ")", "").Replace(target)
+}
+
+func (g *graph) addMissing(target string, user *packages.Package) {
+	name := linkName(target)
+	if !slices.Contains(g.missing[name], user.PkgPath) {
+		g.missing[name] = append(g.missing[name], user.PkgPath)
+	}
+}
+
+// addAssembly makes the functions of pkg without a body use every declaration of the package. They are implemented in
+// assembly, which can call any of them. It also marks the types and constants that assembly names.
+func (g *graph) addAssembly(pkg *packages.Package) {
+	names := util.NewSet[string]()
+	hasAssembly := false
+	for _, file := range pkg.OtherFiles {
+		if strings.EqualFold(filepath.Ext(file), ".s") {
+			hasAssembly = true
+			// If the file can't be read, the package doesn't build anyway.
+			content, _ := os.ReadFile(file)
+			addAssemblyNames(names, string(content))
+		}
+	}
 	if !hasAssembly {
 		return
 	}
+	g.assembly[testedPackage(pkg)] = names
+
 	for _, file := range pkg.Syntax {
 		for _, d := range file.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Body != nil {
-				continue
-			}
-			if implemented := g.declAt(fn.Pos()); implemented != nil {
-				for _, used := range g.pkgs[implemented.pkg] {
-					used.addUser(implemented)
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if implemented := g.declAt(d.Pos()); implemented != nil && d.Body == nil {
+					for _, used := range g.pkgs[implemented.pkg] {
+						used.addUser(implemented)
+					}
 				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					named := g.declAt(spec.Pos())
+					if named != nil && !named.inTest && (d.Tok == token.TYPE || d.Tok == token.CONST) {
+						named.inAssembly = slices.ContainsFunc(named.names, names.Has)
+					}
+				}
+			}
+		}
+	}
+}
+
+// addAssemblyNames adds every name in an assembly file that can belong to a declaration in Go. A constant X is const_X in
+// the header that is generated for assembly, and a type T is part of names such as T__size and T_field.
+func addAssemblyNames(names util.Set[string], content string) {
+	for _, word := range strings.FieldsFunc(content, func(r rune) bool {
+		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		names.Add(word, strings.TrimPrefix(word, "const_"))
+		for i, r := range word {
+			if r == '_' && i > 0 {
+				names.Add(word[:i])
 			}
 		}
 	}

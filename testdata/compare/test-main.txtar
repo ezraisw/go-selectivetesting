@@ -1,0 +1,45 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+var Ready bool
+-- p/main_test.go --
+package p
+
+import "testing"
+
+func TestMain(m *testing.M) {
+	Ready = true
+	m.Run()
+}
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestReady(t *testing.T) {
+	if !Ready {
+		t.Fatal("not ready")
+	}
+}
+
+func TestOther(t *testing.T) {}
+-- u/u_test.go --
+package u
+
+import (
+	"testing"
+
+	_ "example.com/m/p"
+)
+
+func TestU(t *testing.T) {}
+-- @removed/p/main_test.go --
+package p
+
+import "testing"
+
+func helper(t *testing.T) {}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -17,6 +18,10 @@ import (
 //
 // They were found by making the edit, running go test, and comparing the tests that fail with the ones selected.
 var changeCases = map[string]map[string][]string{
+	"assembly-header": {
+		"field":    {"m/asm.TestOther", "m/asm.TestSecond", "m/user.TestU"},
+		"constant": {"m/asm.TestOther", "m/asm.TestSecond", "m/user.TestU"},
+	},
 	"cgo": {
 		"header":   {"m/c.TestAdd", "m/c.TestNum", "m/c.TestParsed", "m/u.TestP", "m/u.TestU"},
 		"cfile":    {"m/c.TestAdd", "m/c.TestNum", "m/c.TestParsed", "m/u.TestP", "m/u.TestU"},
@@ -187,6 +192,9 @@ func applyCase(t *testing.T, folder, name, edit string) changeCase {
 	for _, file := range archive.Files {
 		if !strings.HasPrefix(file.Name, "@") {
 			write(file.Name, file.Data)
+		}
+		if strings.HasSuffix(file.Name, "_amd64.s") && runtime.GOARCH != "amd64" {
+			t.Skip("the assembly is for amd64")
 		}
 		c.usesCgo = c.usesCgo || strings.Contains(string(file.Data), `import "C"`)
 	}

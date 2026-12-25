@@ -29,6 +29,33 @@ var compareCases = map[string]map[string][]string{
 		"test":         {"m/p.TestLong"},
 		"hidesbuiltin": {"m/p.TestLong"}, "newfile": {"m/p.TestLong"},
 	},
+	"methods": {
+		"marshal": {"m/p.TestMoney"}, "hiding": {"m/p.TestOuter"},
+		"alias": {"m/p.TestT"}, "withalias": {"m/p.TestT"}, "pointeralias": {"m/p.TestU"},
+		"totestfile": {"m/p.TestCounted", "m/user.TestCounted"},
+		"withtype":   {},
+	},
+	"removed-links": {
+		"variable": {"m/asm.TestGet", "m/asm.TestOther", "m/asm.TestSecond", "m/asmuser.TestU"},
+		"field":    {"m/asm.TestGet", "m/asm.TestOther", "m/asm.TestSecond", "m/asmuser.TestU"},
+		// A function without a body counts as using the whole package.
+		"unrelated": {"m/asm.TestGet", "m/asm.TestSecond"},
+		"unused":    {},
+		"linkname":  {"m/b.TestOther", "m/b.TestValue", "m/c.TestC"},
+		"notlinked": {},
+	},
+	"removed-names": {
+		"builtin":       {"m/p.TestLeast", "m/u.TestU"},
+		"deleted":       {"m/p.TestLeast", "m/u.TestU"},
+		"excluded":      {"m/p.TestLeast", "m/u.TestU"},
+		"builtinintest": {"m/p.TestMax"},
+		"hiddenfromtest": {
+			"m/p.TestCapacity", "m/p.TestExternal", "m/p.TestHello", "m/p.TestLeast", "m/p.TestLength", "m/p.TestMax",
+		},
+		"hiddenfromexternal": {"m/p.TestExternal"},
+		"unused":             {}, "moved": {},
+	},
+	"test-main": {"removed": {"m/p.TestOther", "m/p.TestReady"}},
 	"other-rules": {
 		"embedded": {"m/e.TestDoc"},
 		"testdata": {"m/parse.TestNothing", "m/parse.TestParse"},

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"go/ast"
 	"go/build"
+	"go/token"
+	"go/types"
 	"io"
 	"io/fs"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -21,15 +24,21 @@ import (
 // here are the same on both sides.
 type sourceGroup struct {
 	pkgs     []*packages.Package // Every variant of the package, and its external test package.
-	file     string              // One of the files, to tell what kind of group it is.
+	file     string              // One of the files.
+	inTest   bool                // These are _test.go files.
+	external bool                // They belong to the external test package.
 	old, new []*sourceFile
 }
 
 // compareGoFiles adds what changed in the declarations of the Go files whose old content is known. It returns the paths
 // of the files that it could compare, resolved like those in the index.
 func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[string]bool {
+	type groupKey struct {
+		folder           string
+		inTest, external bool
+	}
 	done := make(map[string]bool)
-	groups := make(map[string]*sourceGroup)
+	groups := make(map[groupKey]*sourceGroup)
 	for _, changed := range files {
 		file := resolveFile(changed.path)
 		if changed.origin != compared || filepath.Ext(file) != ".go" || isSymlink(file) {
@@ -58,15 +67,10 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 		done[file] = true
 
 		group := func(source *sourceFile) *sourceGroup {
-			key := filepath.Dir(file)
-			if strings.HasSuffix(file, "_test.go") {
-				key += " test"
-				if strings.HasSuffix(source.pkgName, "_test") {
-					key += " external"
-				}
-			}
+			inTest := strings.HasSuffix(file, "_test.go")
+			key := groupKey{filepath.Dir(file), inTest, inTest && strings.HasSuffix(source.pkgName, "_test")}
 			if groups[key] == nil {
-				groups[key] = &sourceGroup{pkgs: pkgs, file: file}
+				groups[key] = &sourceGroup{pkgs: pkgs, file: file, inTest: key.inTest, external: key.external}
 			}
 			return groups[key]
 		}
@@ -137,6 +141,7 @@ func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup) {
 		!slices.Equal(importedPaths(g.old), importedPaths(g.new)) ||
 		!slices.Equal(directives(g.old), directives(g.new))
 
+	removed := util.NewSet[string]()
 	for _, change := range g.changes() {
 		if change.new != nil {
 			d := fa.graph.decls[declID{change.new.file.name, change.new.line, change.new.column}]
@@ -145,11 +150,145 @@ func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup) {
 			}
 			unsure = unsure || d == nil
 		}
-		// The new version doesn't show what is gone, or what ran at the start.
-		unsure = unsure || change.old != nil && (change.new == nil || change.old.isInitialized())
+		if change.old != nil {
+			// The new version doesn't show what ran at the start.
+			unsure = unsure || change.old.isInitialized()
+			if change.new == nil {
+				unsure = !fa.addRemoved(im, g, change.old) || unsure
+				removed.Add(change.old.names...)
+			}
+		}
 	}
+	unsure = !fa.addRebound(im, g, removed) || unsure
 	if unsure {
 		fa.addDependents(im, g.pkgs[0], g.file)
+	}
+}
+
+// addRemoved adds what a declaration affects that is gone. It returns false if that could be anything that depends on the
+// package. Code that used it had to change too, so only what doesn't use it by name is left, and addRebound.
+func (fa *FileAnalyzer) addRemoved(im *impact, g *sourceGroup, d *sourceDecl) bool {
+	pkg := testedPackage(g.pkgs[0])
+	for _, name := range d.names {
+		// If someone still needs it, their programs don't link. So this affects all of their tests.
+		im.dependents = append(im.dependents, fa.graph.missing[pkg+"."+name]...)
+		if fa.graph.assembly[pkg].Has(name[strings.Index(name, ".")+1:]) {
+			return false
+		}
+	}
+
+	isMethod := strings.HasPrefix(d.key, "method ")
+	if g.inTest {
+		return !isMethod && d.key != "func TestMain"
+	}
+	if !isMethod {
+		return true
+	}
+	// Whoever called it needed a value of the receiver type, see addReceiverLinks. It can also have hidden a method of an
+	// embedded type.
+	receiver, _, _ := strings.Cut(d.names[0], ".")
+	typeName, ok := g.typeBehind(receiver)
+	if !ok {
+		return false
+	}
+	for _, d := range fa.graph.pkgs[pkg] {
+		if d.name == typeName {
+			im.decls = append(im.decls, d)
+		}
+	}
+	return true
+}
+
+// typeBehind returns the name of the type that a receiver in the old version belonged to. That is another one if the
+// receiver is an alias.
+func (g *sourceGroup) typeBehind(name string) (string, bool) {
+	for range 100 { // An alias can't lead to itself, but old code can be wrong.
+		spec := g.oldType(name)
+		if spec == nil {
+			return "", false
+		}
+		if !spec.Assign.IsValid() {
+			return name, true
+		}
+		name = baseTypeName(spec.Type)
+	}
+	return "", false
+}
+
+// oldType returns the declaration that a type had in the old version, or nil if there is none.
+func (g *sourceGroup) oldType(name string) *ast.TypeSpec {
+	for _, file := range g.old {
+		for _, d := range file.decls {
+			if d.key == "type "+name {
+				return d.node.(*ast.TypeSpec)
+			}
+		}
+	}
+	// No changed file had it, so it is in one that is still the same.
+	for _, pkg := range g.pkgs {
+		for _, file := range pkg.Syntax {
+			for _, d := range file.Decls {
+				if d, ok := d.(*ast.GenDecl); ok && d.Tok == token.TYPE {
+					for _, spec := range d.Specs {
+						if spec := spec.(*ast.TypeSpec); spec.Name.Name == name {
+							return spec
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// addRebound adds the declarations that use a removed name and still compile, because it now means something else: a
+// builtin, for example. It returns false if it can't tell which one.
+func (fa *FileAnalyzer) addRebound(im *impact, g *sourceGroup, removed util.Set[string]) bool {
+	if removed.Len() == 0 {
+		return true
+	}
+	sure := true
+	for _, pkg := range g.pkgs {
+		if isExternalTest(pkg) != g.external {
+			continue // It has names of its own.
+		}
+		for _, file := range pkg.Syntax {
+			selected := make(map[*ast.Ident]bool) // Names after a dot never meant a declaration of this package.
+			ast.Inspect(file, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.SelectorExpr:
+					selected[n.Sel] = true
+				case *ast.Ident:
+					if !removed.Has(n.Name) || selected[n] || !isFromOutside(pkg, n) {
+						return true
+					}
+					// In the test binary of a package, its ordinary code can get a name from a test file. What is followed from
+					// there would affect other packages too, so take all tests of this one.
+					if d := fa.graph.declAt(n.Pos()); d == nil || g.inTest && !d.inTest {
+						sure = false
+					} else {
+						im.decls = append(im.decls, d)
+					}
+				}
+				return true
+			})
+		}
+	}
+	return sure
+}
+
+// isFromOutside reports whether a name means something that its package doesn't declare: a builtin, an import, or
+// something from a dot import.
+func isFromOutside(pkg *packages.Package, ident *ast.Ident) bool {
+	switch used := pkg.TypesInfo.Uses[ident].(type) {
+	case nil:
+		return false // It is declared here.
+	case *types.PkgName:
+		return true
+	case *types.Var:
+		return !used.IsField() && used.Pkg() != pkg.Types
+	default:
+		return used.Pkg() != pkg.Types
 	}
 }
 

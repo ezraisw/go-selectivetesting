@@ -1,0 +1,148 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- asm/asm.go --
+package asm
+
+// Get and Second are implemented in assembly.
+func Get() int64
+
+func Second(p *Pair) int64
+
+func Other() int { return 1 }
+-- asm/value.go --
+package asm
+
+var value int64
+-- asm/pair.go --
+package asm
+
+type Pair struct{ A, B int64 }
+
+type Unrelated struct{ A int }
+-- asm/unused.go --
+package asm
+
+func unused() {}
+-- asm/asm_amd64.s --
+#include "go_asm.h"
+#include "textflag.h"
+
+TEXT ·Get(SB), NOSPLIT, $0-8
+	MOVQ ·value(SB), AX
+	MOVQ AX, ret+0(FP)
+	RET
+
+TEXT ·Second(SB), NOSPLIT, $0-16
+	MOVQ p+0(FP), AX
+	MOVQ Pair_B(AX), AX
+	MOVQ AX, ret+8(FP)
+	RET
+-- asm/asm_test.go --
+package asm
+
+import "testing"
+
+func TestGet(t *testing.T) {
+	if Get() != 0 {
+		t.Fatal(Get())
+	}
+}
+
+func TestSecond(t *testing.T) {
+	if Second(&Pair{1, 2}) != 2 {
+		t.Fatal(Second(&Pair{1, 2}))
+	}
+}
+
+func TestOther(t *testing.T) {
+	if Other() != 1 {
+		t.Fatal(Other())
+	}
+}
+-- asmuser/u.go --
+package asmuser
+
+import _ "example.com/m/asm"
+-- asmuser/u_test.go --
+package asmuser
+
+import "testing"
+
+func TestU(t *testing.T) {}
+-- a/a.go --
+package a
+-- a/secret.go --
+package a
+
+func secret() int { return 1 }
+
+func other() int { return 1 }
+-- b/b.go --
+package b
+
+import (
+	_ "unsafe"
+
+	_ "example.com/m/a"
+)
+
+//go:linkname secret example.com/m/a.secret
+func secret() int
+
+func Value() int { return secret() }
+-- b/stub.s --
+// Allows functions without a body.
+-- b/b_test.go --
+package b
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() != 1 {
+		t.Fatal(Value())
+	}
+}
+
+func TestOther(t *testing.T) {}
+-- c/c.go --
+package c
+
+import "example.com/m/b"
+
+func C() int { return b.Value() }
+-- c/c_test.go --
+package c
+
+import "testing"
+
+func TestC(t *testing.T) {
+	if C() != 1 {
+		t.Fatal(C())
+	}
+}
+-- @variable/asm/value.go --
+package asm
+-- @field/asm/pair.go --
+package asm
+
+type Pair struct{ A, C int64 }
+
+type Unrelated struct{ A int }
+-- @unrelated/asm/pair.go --
+package asm
+
+type Pair struct{ A, B int64 }
+
+type Unrelated struct{ B int }
+-- @unused/asm/unused.go --
+package asm
+-- @linkname/a/secret.go --
+package a
+
+func other() int { return 1 }
+-- @notlinked/a/secret.go --
+package a
+
+func secret() int { return 1 }
