@@ -36,7 +36,7 @@ A row marked "known miss" describes what should happen, but doesn't yet. Its che
 | `pricing/register.go` | `pricing`, `order`, `httpapi` | `shipping`, `money` | known miss | `init()` runs in every package that depends on it |
 | `httpapi/testdata/order.json` | `httpapi` | `order`, `store`, `shipping` | known miss | Test data belongs to its package |
 | `shipping/setup.go` | `shipping` | `money`, `order` | | `TestMain` runs for every test of the package |
-| `native/c/twice.go` | `native/c` | `shipping` | known miss | cgo |
+| `native/c/twice.go` | `native/c` | `shipping` | | cgo |
 | `native/asm/value.go` | `native/asm` | `shipping` | known miss | Assembly calls Go |
 | `native/asm/entry_amd64.s` | `native/asm` | `shipping` | known miss | Assembly file of a package |
 | `rates/rates.go` | `shipping` | `money`, `store` | known miss | Module included through a local `replace` |

@@ -31,8 +31,10 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+// loadDemo loads the demo module. It can only be called once per test, because it makes the test run in parallel.
 func loadDemo(t *testing.T, changed string, options ...selectivetesting.Option) *selectivetesting.FileAnalyzer {
 	t.Helper()
+	t.Parallel()
 	options = append([]selectivetesting.Option{selectivetesting.WithModuleDir(demoPath(t))}, options...)
 	fa := selectivetesting.NewFileAnalyzer(demoPkg, []string{demoPath(t, changed)}, options...)
 	if err := fa.Load(); err != nil {
@@ -322,14 +324,13 @@ func TestMarshalJSON_ReportsUsages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	leaf := out.Definitions["func example.com/demo/chain.Leaf() int"]
+	leaf := out.Definitions["example.com/demo/chain.Leaf (leaf.go:3)"]
 	if want := demoPath(t, "chain", "leaf.go"); leaf.File != want {
 		t.Errorf("Leaf file = %q, want %q", leaf.File, want)
 	}
-	sort.Strings(leaf.UsedBy)
 	want := []string{
-		"func example.com/demo/chain.Mid() int",
-		"func example.com/demo/chain.TestLeaf(t *testing.T)",
+		"example.com/demo/chain.Mid (mid.go:3)",
+		"example.com/demo/chain.TestLeaf (chain_test.go:5)",
 	}
 	if !reflect.DeepEqual(leaf.UsedBy, want) {
 		t.Errorf("Leaf usedBy = %v, want %v", leaf.UsedBy, want)

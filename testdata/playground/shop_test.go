@@ -31,9 +31,9 @@ func FuzzParseSKU(f *testing.F) {
 	})
 }
 
-// The amount is neither named nor kept in a variable, so the only link to money is through the plugin.
+// The only link to money is through the plugin, which is in another module.
 func TestGiftPlugin(t *testing.T) {
-	if gift.Price().Cents != 500 {
-		t.Error("a gift does not cost 500 cents")
+	if got := gift.Price(); got != 500 {
+		t.Errorf("Price() = %d, want 500", got)
 	}
 }

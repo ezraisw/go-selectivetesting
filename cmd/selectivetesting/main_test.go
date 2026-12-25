@@ -22,9 +22,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// runCLI runs the CLI from inside the demo module.
+// runCLI runs the CLI from inside the demo module. It can only be called once per test, because it makes the test run in
+// parallel.
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

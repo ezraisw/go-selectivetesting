@@ -36,10 +36,6 @@ var playgroundModules = map[string]string{
 
 var update = flag.Bool("update", false, "rewrite known_misses.txt of the playground")
 
-type testID struct{ pkg, name string }
-
-func (id testID) String() string { return id.pkg + "." + id.name }
-
 func playgroundPath(t *testing.T, elems ...string) string {
 	t.Helper()
 	path, err := filepath.Abs(filepath.Join(append([]string{"testdata", "playground"}, elems...)...))
@@ -58,9 +54,6 @@ var (
 	playgroundOnce sync.Once
 	playgroundFA   *FileAnalyzer
 	playgroundErr  error
-
-	// Guards the changed files of an analyzer, which selectFiles sets.
-	selectMut sync.Mutex
 )
 
 // loadPlayground returns an analyzer with default options, loaded once per test run.
@@ -77,26 +70,16 @@ func loadPlayground(t *testing.T) *FileAnalyzer {
 // selectFiles returns the tests selected for changed files, given relative to the playground.
 func selectFiles(t *testing.T, fa *FileAnalyzer, paths ...string) map[testID]struct{} {
 	t.Helper()
-	selectMut.Lock()
-	defer selectMut.Unlock()
-
-	fa.notableFileNames = util.NewSet[string]()
+	absPaths := make([]string, 0, len(paths))
 	for _, path := range paths {
-		fa.notableFileNames.Add(playgroundPath(t, filepath.FromSlash(path)))
+		absPaths = append(absPaths, playgroundPath(t, filepath.FromSlash(path)))
 	}
+	return selectPaths(fa, absPaths...)
+}
 
-	testedPkgs, _ := fa.DetermineTests()
-	selected := make(map[testID]struct{})
-	for pkg, testedPkg := range testedPkgs {
-		names := testedPkg.Names
-		if names.Has("*") {
-			names = fa.pkgTestUniqNames[pkg]
-		}
-		for name := range names {
-			selected[testID{pkg, name}] = struct{}{}
-		}
-	}
-	return selected
+// selectPaths returns the tests selected for changed files, given by absolute path.
+func selectPaths(fa *FileAnalyzer, paths ...string) map[testID]struct{} {
+	return fa.follow(fa.startingPoint(paths))
 }
 
 // goInPlayground runs a go command in the playground and returns its standard output.
@@ -392,24 +375,28 @@ func readProfile(path string) ([]coveredBlock, error) {
 	return blocks, nil
 }
 
-// TestPlayground_Coverage checks the minimum: a test that runs code of a changed file must be selected.
+// TestPlayground_Coverage checks the minimum: a test that runs a changed declaration must be selected.
 func TestPlayground_Coverage(t *testing.T) {
 	t.Parallel()
 	fa := loadPlayground(t)
 
-	ranFile := make(map[string]map[testID]struct{})
-	for block, tests := range coverage(t, allTests(t)) {
-		for id := range tests {
-			util.MapGetOrCreate(ranFile, block.file, func() map[testID]struct{} { return make(map[testID]struct{}) })[id] = struct{}{}
-		}
-	}
-
 	missed := make(map[string]struct{})
-	for file, tests := range ranFile {
-		selected := selectFiles(t, fa, file)
+	for block, tests := range coverage(t, allTests(t)) {
+		var (
+			changed  string
+			selected map[testID]struct{}
+		)
+		if d := fa.graph.declAtLine(playgroundPath(t, filepath.FromSlash(block.file)), block.line); d != nil {
+			changed = block.file + ":" + d.name
+			selected = fa.follow(impact{decls: []*decl{d}})
+		} else {
+			// The graph leaves out modules that don't use the shop.
+			changed = block.file
+			selected = selectFiles(t, fa, block.file)
+		}
 		for id := range tests {
 			if _, ok := selected[id]; !ok {
-				missed[fmt.Sprintf("%s -> %s", file, id)] = struct{}{}
+				missed[fmt.Sprintf("%s -> %s", changed, id)] = struct{}{}
 			}
 		}
 	}
@@ -502,11 +489,17 @@ func TestPlayground_Imports(t *testing.T) {
 		t.Fatal("go list found no files in the playground")
 	}
 
-	for file, pkg := range packageOf {
-		for id := range selectFiles(t, fa, file) {
+	check := func(changed, pkg string, selected map[testID]struct{}) {
+		for id := range selected {
 			if _, ok := dependents[pkg][id.pkg]; !ok {
-				t.Errorf("%s selects %s, which does not depend on %s", file, id, pkg)
+				t.Errorf("%s selects %s, which does not depend on %s", changed, id, pkg)
 			}
+		}
+	}
+	for file, pkg := range packageOf {
+		check(file, pkg, selectFiles(t, fa, file))
+		for _, d := range fa.graph.declsIn(playgroundPath(t, filepath.FromSlash(file))) {
+			check(file+":"+d.name, pkg, fa.follow(impact{decls: []*decl{d}}))
 		}
 	}
 }

@@ -1,0 +1,59 @@
+package selectivetesting
+
+// testID identifies a test by the import path of its tested package and its name.
+type testID struct{ pkg, name string }
+
+func (id testID) String() string { return id.pkg + "." + id.name }
+
+// impact is what a change affects directly, and so where the search for tests starts.
+type impact struct {
+	decls      []*decl  // Follow these.
+	packages   []string // All tests of these packages.
+	dependents []string // All tests of these packages, and of every package that depends on them.
+	everything []string // The reasons to select everything.
+}
+
+// follow returns the tests that im affects.
+func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
+	type step struct {
+		decl  *decl
+		depth int
+	}
+
+	var queue []step
+	seen := make(map[*decl]struct{})
+	add := func(d *decl, depth int) {
+		if _, ok := seen[d]; !ok {
+			seen[d] = struct{}{}
+			queue = append(queue, step{d, depth})
+		}
+	}
+	for _, d := range im.decls {
+		add(d, 0)
+	}
+
+	tests := make(map[testID]struct{})
+	for i := 0; i < len(queue); i++ {
+		d, depth := queue[i].decl, queue[i].depth
+		if d.test {
+			tests[testID{d.pkg, d.name}] = struct{}{}
+		}
+		if d.testMain {
+			fa.addPackageTests(tests, d.pkg)
+		}
+
+		if fa.depth > 0 && depth >= fa.depth {
+			continue
+		}
+		for user := range d.usedBy {
+			add(user, depth+1)
+		}
+	}
+	return tests
+}
+
+func (fa *FileAnalyzer) addPackageTests(tests map[testID]struct{}, pkg string) {
+	for name := range fa.testNames[pkg] {
+		tests[testID{pkg, name}] = struct{}{}
+	}
+}
