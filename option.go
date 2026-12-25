@@ -34,6 +34,15 @@ func WithMiscUsages(miscUsages ...MiscUsage) Option {
 	}
 }
 
+// WithIgnore adds patterns of files that don't affect tests. Changed files that no rule knows select every test, unless
+// they match one of these. A pattern without a slash matches the name of the file, one that ends in "/..." matches
+// everything below that folder, and any other matches the path from the folder of the module.
+func WithIgnore(patterns ...string) Option {
+	return func(fa *FileAnalyzer) {
+		fa.ignore = patterns
+	}
+}
+
 func WithTestAll(testAll bool) Option {
 	return func(fa *FileAnalyzer) {
 		fa.testAll = testAll

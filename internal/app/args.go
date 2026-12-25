@@ -27,6 +27,7 @@ func parseArgs() (cfg config, notablePaths []string, err error) {
 	flag.StringVar(&cfgFromFlag.BasePkg, "basepkg", "", "Base package path/module name, will be used instead of <modulepath>/go.mod.")
 	flag.IntVar(&cfgFromFlag.Depth, "depth", 0, "Maximum depth of the test search from input files. Affected tests that are further away are missed. Unlimited if not set.")
 	flag.Var(&cfgFromFlag.BuildFlags, "buildflags", "Build flags to use.")
+	flag.Var(&cfgFromFlag.Ignore, "ignore", "Patterns of files that don't affect tests, such as *.yaml or docs/... Changed files that no rule knows select every test, unless they match one of these.")
 	flag.BoolVar(&cfgFromFlag.TestAll, "testall", false, "Override output with list of all packages within its groups.")
 	flag.StringVar(&cfgFromFlag.AnalyzerOutPath, "analyzeroutpath", "", "Path to output debug information for analyzer.")
 	flag.BoolVar(&cfgFromFlag.GoTest.Run, "gotestrun", false, "Whether to run go test with the result of the output. Will output the testing information instead.")
@@ -76,11 +77,6 @@ func forAnalyzer(cfg config, inputPaths []string) (string, []string, []selective
 		_, err := os.Stat(absInput)
 		if errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(os.Stderr, "warning: %s does not exist, treating it as deleted\n", input)
-			siblings, err := goFilesBeside(absInput)
-			if err != nil {
-				return "", nil, nil, fmt.Errorf("error listing files beside %s: %w", input, err)
-			}
-			absInputPaths = append(absInputPaths, siblings...)
 		} else if err != nil {
 			return "", nil, nil, fmt.Errorf("error checking file: %w", err)
 		}
@@ -96,29 +92,4 @@ func forAnalyzer(cfg config, inputPaths []string) (string, []string, []selective
 	}
 
 	return basePkg, absInputPaths, options, nil
-}
-
-// goFilesBeside returns the Go files in the directory of a deleted Go file. What the file declared
-// is no longer known, so the rest of its package has to be treated as changed.
-func goFilesBeside(deletedPath string) ([]string, error) {
-	if filepath.Ext(deletedPath) != ".go" {
-		return nil, nil
-	}
-
-	dir := filepath.Dir(deletedPath)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	var goFiles []string
-	for _, entry := range entries {
-		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".go" {
-			goFiles = append(goFiles, filepath.Join(dir, entry.Name()))
-		}
-	}
-	return goFiles, nil
 }

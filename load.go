@@ -25,6 +25,7 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 		Dir: fa.moduleDir,
 		Mode: packages.NeedCompiledGoFiles |
 			packages.NeedDeps |
+			packages.NeedEmbedFiles | // Reports patterns that match no file as errors.
 			packages.NeedFiles |
 			packages.NeedForTest |
 			packages.NeedImports |

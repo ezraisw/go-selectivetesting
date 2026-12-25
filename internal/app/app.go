@@ -21,6 +21,9 @@ func Run() error {
 		return fmt.Errorf("could not load packages: %w", err)
 	}
 	crudeTestedPkgs, uniqueTestCount := fa.DetermineTests()
+	for _, note := range fa.Notes() {
+		fmt.Fprintln(os.Stderr, "note:", note)
+	}
 	testedPkgs := cleanTestedPkgs(basePkg, crudeTestedPkgs)
 	if cfg.AnalyzerOutPath != "" {
 		if err := writeFileAnalyzerTo(cfg.AnalyzerOutPath, fa); err != nil {

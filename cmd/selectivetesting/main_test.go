@@ -170,9 +170,9 @@ func TestCLI_DeletedInputFile(t *testing.T) {
 			want:  map[string]string{"default:example.com/demo/chainext": "^.*"},
 		},
 		{
-			name:  "other file selects nothing by itself",
+			name:  "file that no rule knows selects everything",
 			input: "chainext/deleted.sql",
-			want:  map[string]string{},
+			want:  map[string]string{"default:example.com/demo/chainext": "^.*"},
 		},
 		{
 			name:  "file in a deleted directory",
@@ -199,6 +199,40 @@ func TestCLI_DeletedInputFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCLI_EverythingSelected(t *testing.T) {
+	stdout, stderr, err := runCLI(t, "-patterns=./chain", "go.mod")
+	if err != nil {
+		t.Fatalf("CLI failed: %v\n%s", err, stderr)
+	}
+	if want := "note: everything selected: go.mod changed\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	var res result
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	want := map[string]string{"default:example.com/demo/chain": "^.*"}
+	if got := res.runRegexes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("run regexes = %v, want %v", got, want)
+	}
+}
+
+func TestCLI_Ignore(t *testing.T) {
+	t.Run("flag", func(t *testing.T) {
+		res := runJSON(t, "-patterns=./chain", "-ignore=*.yaml, docs/...", "docs/x.txt", "a.yaml")
+		if got := res.runRegexes(); len(got) != 0 {
+			t.Errorf("run regexes = %v, want none", got)
+		}
+	})
+	t.Run("config file", func(t *testing.T) {
+		cfgPath := writeConfig(t, `{"patterns": ["./chain"], "ignore": ["*.yaml"]}`)
+		res := runJSON(t, "-cfgpath="+cfgPath, "a.yaml")
+		if got := res.runRegexes(); len(got) != 0 {
+			t.Errorf("run regexes = %v, want none", got)
+		}
+	})
 }
 
 func TestCLI_DeletedFileMatchesMiscUsage(t *testing.T) {

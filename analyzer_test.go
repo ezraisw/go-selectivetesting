@@ -163,10 +163,11 @@ func TestDetermineTests_MiscUsages(t *testing.T) {
 	assetsPkg := demoPkg + "/assets"
 
 	tests := []struct {
-		name   string
-		regexp string
-		user   selectivetesting.MiscUser
-		want   map[string][]string
+		name     string
+		regexp   string
+		user     selectivetesting.MiscUser
+		patterns []string
+		want     map[string][]string
 	}{
 		{
 			name:   "object names",
@@ -193,19 +194,23 @@ func TestDetermineTests_MiscUsages(t *testing.T) {
 			want:   map[string][]string{"assets": {"*"}, "assets/sub": {"*"}}, // Not the sibling assetsextra.
 		},
 		{
-			name:   "pattern does not match",
-			regexp: `\.json$`,
-			user:   selectivetesting.MiscUser{PkgPath: assetsPkg, All: true},
-			want:   map[string][]string{},
+			name:     "pattern does not match, so no rule knows the file",
+			regexp:   `\.json$`,
+			user:     selectivetesting.MiscUser{PkgPath: assetsPkg, ObjNames: []string{"Query"}},
+			patterns: []string{"./assets"},
+			want:     map[string][]string{"assets": {"*"}},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := selectTests(t, "assets/query.sql", selectivetesting.WithMiscUsages(selectivetesting.MiscUsage{
+			options := []selectivetesting.Option{selectivetesting.WithMiscUsages(selectivetesting.MiscUsage{
 				Regexp: regexp.MustCompile(tt.regexp),
 				UsedBy: []selectivetesting.MiscUser{tt.user},
-			}))
-			assertSelected(t, got, tt.want)
+			})}
+			if tt.patterns != nil {
+				options = append(options, selectivetesting.WithPatterns(tt.patterns...))
+			}
+			assertSelected(t, selectTests(t, "assets/query.sql", options...), tt.want)
 		})
 	}
 }

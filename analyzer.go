@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
-	"strings"
 
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 )
@@ -37,12 +37,17 @@ type FileAnalyzer struct {
 	depth      int
 	buildFlags []string
 	miscUsages []MiscUsage
+	ignore     []string
 	testAll    bool
 
 	// Set by Load.
 	loaded    *loaded
 	graph     *graph
+	index     *fileIndex
 	testNames map[string]util.Set[string] // The names of all tests, by tested package.
+
+	// Set by DetermineTests.
+	notes []string
 }
 
 var defaultOptions = []Option{
@@ -80,6 +85,7 @@ func (fa *FileAnalyzer) Load() error {
 func (fa *FileAnalyzer) setLoaded(l *loaded) {
 	fa.loaded = l
 	fa.graph = newGraph(l)
+	fa.index = newFileIndex(l)
 	fa.testNames = make(map[string]util.Set[string])
 	for _, d := range fa.graph.decls {
 		if d.test {
@@ -100,13 +106,14 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 		return testedPkgs, -1
 	}
 
-	im := fa.startingPoint(fa.notableFileNames.ToSlice())
+	im := fa.classify(fa.notableFileNames.ToSlice())
 	notablePkgs := util.NewSet[string]()
 	for _, d := range im.decls {
 		notablePkgs.Add(d.pkg)
 	}
 
-	tests := fa.follow(im)
+	tests, everything := fa.search(im)
+	fa.setNotes(everything)
 	for id := range tests {
 		testedPkg := util.MapGetOrCreate(testedPkgs, id.pkg, func() *TestedPackage {
 			return &TestedPackage{
@@ -127,47 +134,24 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 	return testedPkgs, len(tests)
 }
 
-// startingPoint returns what the changed files affect directly.
-func (fa *FileAnalyzer) startingPoint(paths []string) impact {
-	var im impact
-	for _, path := range paths {
-		im.decls = append(im.decls, fa.graph.declsIn(path)...)
+// Notes returns what the user should know about the last call of DetermineTests, such as why everything was selected.
+func (fa *FileAnalyzer) Notes() []string { return slices.Clone(fa.notes) }
 
-		for _, miscUsage := range fa.miscUsages {
-			if !miscUsage.Regexp.MatchString(path) {
-				continue
-			}
-			for _, user := range miscUsage.UsedBy {
-				im.decls = append(im.decls, fa.miscUserDecls(user)...)
-			}
+func (fa *FileAnalyzer) setNotes(everything []string) {
+	const maxReasons = 3
+
+	fa.notes = []string{}
+	if fa.depth > 0 {
+		fa.notes = append(fa.notes, fmt.Sprintf("depth is limited to %d, so affected tests can be missed", fa.depth))
+	}
+	reasons := slices.Compact(slices.Sorted(slices.Values(everything)))
+	for i, reason := range reasons {
+		if i == maxReasons {
+			fa.notes = append(fa.notes, fmt.Sprintf("%d more reasons to select everything", len(reasons)-maxReasons))
+			break
 		}
+		fa.notes = append(fa.notes, "everything selected: "+reason)
 	}
-	return im
-}
-
-func (fa *FileAnalyzer) miscUserDecls(user MiscUser) []*decl {
-	var decls []*decl
-
-	// Is recursive?
-	if strings.HasSuffix(user.PkgPath, "/...") {
-		for pkgPath, pkgDecls := range fa.graph.pkgs {
-			if util.MatchPkgPattern(user.PkgPath, pkgPath) {
-				decls = append(decls, pkgDecls...)
-			}
-		}
-		return decls
-	}
-
-	if user.All {
-		return fa.graph.pkgs[user.PkgPath]
-	}
-	for _, fileName := range user.FileNames {
-		decls = append(decls, fa.graph.declsIn(filepath.Join(fa.loaded.folder(user.PkgPath), fileName))...)
-	}
-	for _, objName := range user.ObjNames {
-		decls = append(decls, fa.graph.named(user.PkgPath, objName)...)
-	}
-	return decls
 }
 
 // MarshalJSON describes the graph, for debugging. Declarations are named by package, name and place, because the name

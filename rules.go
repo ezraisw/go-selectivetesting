@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -20,6 +21,38 @@ func importsStartupCode(spec *ast.ImportSpec) bool {
 	path, err := strconv.Unquote(spec.Path.Value)
 	// These two are imported for go:embed and go:linkname.
 	return err == nil && path != "embed" && path != "unsafe"
+}
+
+// embedPatterns returns the patterns of the go:embed directives in a comment.
+func embedPatterns(comment *ast.CommentGroup) []string {
+	if comment == nil {
+		return nil
+	}
+	var patterns []string
+	for _, line := range comment.List {
+		rest, ok := strings.CutPrefix(line.Text, "//go:embed ")
+		if !ok {
+			continue
+		}
+		for rest = strings.TrimSpace(rest); rest != ""; rest = strings.TrimSpace(rest) {
+			// A pattern with spaces is quoted like a Go string.
+			if quoted, err := strconv.QuotedPrefix(rest); err == nil {
+				pattern, err := strconv.Unquote(quoted)
+				if err == nil {
+					patterns = append(patterns, pattern)
+				}
+				rest = rest[len(quoted):]
+				continue
+			}
+			end := strings.IndexFunc(rest, unicode.IsSpace)
+			if end < 0 {
+				end = len(rest)
+			}
+			patterns = append(patterns, rest[:end])
+			rest = rest[end:]
+		}
+	}
+	return patterns
 }
 
 // addDirectives marks the declarations that code outside of Go's own rules can reach: go:linkname connects any two

@@ -40,6 +40,7 @@ type config struct {
 	BasePkg           string          `json:"basePkg"`
 	Depth             int             `json:"depth"`
 	BuildFlags        commaSepStrings `json:"buildFlags"`
+	Ignore            commaSepStrings `json:"ignore"`
 	TestAll           bool            `json:"testAll"`
 	AnalyzerOutPath   string          `json:"analyzerOutPath"`
 	GoTest            goTest          `json:"goTest"`
@@ -85,6 +86,10 @@ func (cfg config) asOptions(pathReplacements map[string]string) ([]selectivetest
 
 	if len(cfg.BuildFlags) > 0 {
 		options = append(options, selectivetesting.WithBuildFlags(cfg.BuildFlags...))
+	}
+
+	if len(cfg.Ignore) > 0 {
+		options = append(options, selectivetesting.WithIgnore(cfg.Ignore...))
 	}
 
 	if cfg.TestAll {

@@ -15,6 +15,24 @@ type impact struct {
 
 // follow returns the tests that im affects.
 func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
+	tests, _ := fa.search(im)
+	return tests
+}
+
+// search returns the tests that im affects. If these are all tests because it can't tell which ones, it also returns the
+// reasons.
+func (fa *FileAnalyzer) search(im impact) (tests map[testID]struct{}, everything []string) {
+	tests = make(map[testID]struct{})
+	selectEverything := func(reasons []string) (map[testID]struct{}, []string) {
+		for pkg := range fa.testNames {
+			fa.addPackageTests(tests, pkg)
+		}
+		return tests, reasons
+	}
+	if len(im.everything) > 0 {
+		return selectEverything(im.everything)
+	}
+
 	type step struct {
 		decl  *decl
 		depth int
@@ -32,7 +50,6 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 		add(d, 0)
 	}
 
-	tests := make(map[testID]struct{})
 	for _, pkg := range im.packages {
 		fa.addPackageTests(tests, pkg)
 	}
@@ -43,10 +60,7 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 	for i := 0; i < len(queue); i++ {
 		d, depth := queue[i].decl, queue[i].depth
 		if d.everything != "" {
-			for pkg := range fa.testNames {
-				fa.addPackageTests(tests, pkg)
-			}
-			return tests
+			return selectEverything([]string{d.everything})
 		}
 		if d.test {
 			tests[testID{d.pkg, d.name}] = struct{}{}
@@ -65,7 +79,7 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 			add(user, depth+1)
 		}
 	}
-	return tests
+	return tests, nil
 }
 
 func (fa *FileAnalyzer) addPackageTests(tests map[testID]struct{}, pkg string) {

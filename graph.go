@@ -31,7 +31,8 @@ type decl struct {
 	inTest   bool     // Declared in a _test.go file.
 	test     bool     // Run by go test.
 	testMain bool
-	startup  bool // Runs when a program that contains its package starts.
+	startup  bool     // Runs when a program that contains its package starts.
+	embeds   []string // The patterns of its go:embed directives.
 	usedBy   map[*decl]struct{}
 
 	// Why every test can be affected if this declaration is, or "" if that is not so.
@@ -151,6 +152,10 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 					}
 					if d.Tok == token.VAR {
 						added.startup = canRunCode(pkg.TypesInfo, spec)
+						added.embeds = embedPatterns(spec.Doc)
+						if !d.Lparen.IsValid() {
+							added.embeds = embedPatterns(d.Doc)
+						}
 					} else if len(spec.Values) > 0 {
 						repeated = added
 					} else if repeated != nil {

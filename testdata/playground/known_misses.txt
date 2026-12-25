@@ -1,2 +1,0 @@
-rates/rates.go -> example.com/shop/shipping.TestCost
-rates/rates.go -> example.com/shop/shipping.TestFree

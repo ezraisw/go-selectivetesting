@@ -36,6 +36,8 @@ $ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." pkg/packa
   Maximum number of parallel go test processes. If not set, it will run the test in series.
 - `-gotestrun`
   Whether to run go test with the result of the output. Will output the testing information instead.
+- `-ignore=<string,string,...>`
+  Patterns of files that don't affect tests, such as `*.yaml` or `docs/...`. See [Input Files](#input-files).
 - `-moduledir=<string>`
   Path to the directory of the module.
 - `-patterns=<string,string,...>`
@@ -58,6 +60,7 @@ A configuration JSON file can also be passed in instead with `-cfgpath=<string>`
   "patterns": ["./..."],
   "moduleDir": ".",
   "buildFlags": ["mycustombuildflag"],
+  "ignore": ["*.yaml", "docs/..."],
   "testAll": false,
   "analyzerOutPath": "analyzer.json",
   "goTest": {
@@ -111,7 +114,27 @@ A configuration JSON file can also be passed in instead with `-cfgpath=<string>`
 
 ### Input Files
 
-Input files that no longer exist are treated as deleted, with a warning on stderr. When a Go file is deleted, everything left in its package is treated as changed.
+Pass every changed file, not only Go files. All rules that know a file are added together:
+
+| Changed file | Selected tests |
+|---|---|
+| Matches `miscUsages` | What the configuration says |
+| Go file | Those that use its declarations, directly or not |
+| Deleted Go file, or one excluded by build constraints | As if everything left in its package changed |
+| Embedded with `go:embed` | Those that use the variable |
+| Assembly or C file | All that depend on its package |
+| Go file of a vendored package, or of a module in a workspace or a local `replace` | All that depend on its package |
+| Below a `testdata/` folder | All of the package next to it, or else of all packages below that folder |
+| `go.mod`, `go.sum`, `go.work`, `vendor/modules.txt` | All |
+| None of these | **All**, with a note on stderr |
+
+If no rule knows a file, it is left out only if it can't matter:
+
+- It is outside the module, or below a folder with its own `go.mod`.
+- It is a Go file of a package that the packages in `-patterns` don't depend on.
+- It matches the ignore list: `*.md`, `LICENSE*`, `.gitignore`, `.editorconfig`, `.github/...`, and what you add with `-ignore`. A pattern without a slash matches the file name, one that ends in `/...` matches everything below that folder, and any other matches the path from the module folder.
+
+Input files that no longer exist are treated as deleted, with a warning on stderr.
 
 The packages must compile. Otherwise the command fails, since tests could be missed.
 
