@@ -72,7 +72,7 @@ func (c changeCase) passingTests(t *testing.T) map[string]bool {
 	if slices.Equal(patterns, []string{"all"}) {
 		patterns = []string{"./..."} // Without the tests of the standard library, which take minutes.
 	}
-	args := slices.Concat([]string{"test", "-vet=off", "-json"}, c.buildFlags, patterns)
+	args := slices.Concat([]string{"test", "-vet=off", "-json"}, c.buildFlags, c.testArgs, patterns)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = c.dir
 	out, err := cmd.Output()

@@ -14,12 +14,15 @@ import (
 
 // sourceFile is one version of a Go file, read without types.
 type sourceFile struct {
-	name       string
-	pkgName    string
-	decls      []sourceDecl // In source order.
-	imports    []sourceImport
-	directives []string // "//go:" comments that belong to no declaration, without go:generate and go:build.
-	usesCgo    bool
+	name    string
+	pkgName string
+	decls   []sourceDecl // In source order.
+	imports []sourceImport
+	usesCgo bool
+
+	// What the comments of the file say that matters to more than one declaration: "//go:" comments that belong to none,
+	// go:linkname and the exports to C in any case, and the C code above import "C". Without go:generate and go:build.
+	directives []string
 }
 
 // sourceDecl is a function, a method, or one spec of a const, var or type declaration.
@@ -127,6 +130,19 @@ func readSource(name string, content []byte, packageName func(path string) strin
 			var repeated *ast.ValueSpec // The last constant with a value.
 			for place, spec := range d.Specs {
 				switch spec := spec.(type) {
+				case *ast.ImportSpec:
+					if spec.Path.Value != `"C"` {
+						continue
+					}
+					code := "C:"
+					for _, group := range []*ast.CommentGroup{d.Doc, spec.Doc} {
+						if group != nil {
+							for _, comment := range group.List {
+								code += "\n" + comment.Text
+							}
+						}
+					}
+					s.directives = append(s.directives, code)
 				case *ast.TypeSpec:
 					add("type", spec, spec.Name.Name)
 					own(d.Doc, spec.Doc)
@@ -184,7 +200,7 @@ func readSource(name string, content []byte, packageName func(path string) strin
 			for _, i := range owners {
 				s.decls[i].print += comment.Text + " "
 			}
-			if len(owners) == 0 {
+			if len(owners) == 0 || strings.HasPrefix(comment.Text, "//go:linkname ") || strings.HasPrefix(comment.Text, "//export ") {
 				s.directives = append(s.directives, comment.Text)
 			}
 		}

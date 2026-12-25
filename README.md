@@ -137,7 +137,7 @@ Pass every changed file, not only Go files. All rules that know a file are added
 | Go file, also of a module in a workspace or a local `replace` | Those that use its declarations, directly or not |
 | Deleted Go file, or one excluded by build constraints | As if everything left in its package changed. For a `_test.go` file: all of its package |
 | Embedded with `go:embed` | Those that use the variable |
-| Assembly or C file, or any file of a vendored package | All that depend on its package. For a C header: also all that depend on any package that uses cgo |
+| Assembly or C file, Go file that uses cgo, or any file of a vendored package | All that depend on its package. For a C header: also all that depend on any package that uses cgo |
 | Below a `testdata/` folder | All of the package next to it. If that has no tests: all that depend on it. If there is no package: all below that folder |
 | `go.mod`, `go.sum`, `go.work`, `vendor/modules.txt`, and the `go.mod` of a local module | All |
 | Folder with packages or a module in it, which is how git lists a changed submodule | All, with a note on stderr |

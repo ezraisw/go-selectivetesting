@@ -29,6 +29,7 @@ var changeCases = map[string]map[string][]string{
 		"line":     {"m/c.TestParsed", "m/u.TestP"}, // Below a //line comment.
 		"preamble": {"m/c.TestAdd", "m/c.TestNum", "m/c.TestParsed", "m/u.TestP", "m/u.TestU"},
 	},
+	"cgo-flags":                           {"ldflags": {"m/c.TestOther", "m/c.TestTwice", "m/u.TestU"}},
 	"changed-folder-in-unmatched-package": {"sub": {"m/gen/api.TestV"}},
 	"changed-parent-folder":               {"parent": {"app/a.TestA"}},
 	"changed-submodule-outside":           {"submodule": {"app/a.TestA"}},
@@ -113,6 +114,7 @@ type changeCase struct {
 	basePkg    string // The module in dir, unless the case says otherwise.
 	patterns   []string
 	buildFlags []string
+	testArgs   []string      // What go test needs to run the module.
 	changed    []changedFile // With their old content.
 	usesCgo    bool          // Or something that needs it.
 }
@@ -159,6 +161,8 @@ func applyCase(t *testing.T, folder, name, edit string) changeCase {
 					t.Fatalf("unknown argument %s", arg)
 				}
 			}
+		case "testargs":
+			c.testArgs = fields
 		case "link":
 			links[fields[0]] = fields[1]
 		case "changed":

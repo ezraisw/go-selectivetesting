@@ -10,9 +10,30 @@ import (
 // everyStartup are the tests in startup.txtar that depend on package p.
 var everyStartup = []string{"m/p.TestFirst", "m/p.TestNumber", "m/p.TestThree", "m/p.TestTimeout", "m/u.TestNames"}
 
+// everyCgo are the tests in cgo.txtar that depend on package c.
+var everyCgo = []string{"m/c.TestCall", "m/c.TestOne", "m/c.TestPlain", "m/c.TestThrice", "m/c.TestTwice", "m/u.TestNames"}
+
 // compareCases says which tests each edit of the modules in testdata/compare selects if the old content of the changed
 // files is known. The format is the one of changeCases.
 var compareCases = map[string]map[string][]string{
+	"cgo": {
+		"gopart": {"m/c.TestThrice"}, // The C part is the same.
+		"cpart":  everyCgo, "init": everyCgo, "callback": everyCgo, "unexported": everyCgo, "withoutcgo": everyCgo,
+	},
+	"directives": {
+		"generate": {},
+		"pattern":  {"m/embed.TestText"},
+		"linkname": {"m/pull.TestNothing", "m/pull.TestValue"},
+		// The test program of app may not link any more, so that all of its tests fail.
+		"withfunction":  {"m/app.TestNothing", "m/app.TestProvided"},
+		"onlydirective": {"m/app.TestNothing", "m/app.TestProvided"},
+		"debug":         {"m/debug.TestNothing", "m/debug.TestPanicNil"},
+		"output":        {"m/example.ExampleTwo"},
+	},
+	"packages": {
+		"added":   {"m/n.TestN"},
+		"renamed": {"m/a.TestName", "m/a.TestNothing", "m/u.TestU", "m/w.TestW"},
+	},
 	"constants": {
 		"atend":       {},
 		"inmiddle":    {"m/c.TestB", "m/c.TestC"},

@@ -1,0 +1,104 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- a/a.go --
+package a
+
+const Name = "a"
+
+func Other() int { return 1 }
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func TestName(t *testing.T) {
+	if Name != "a" {
+		t.Fatal(Name)
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- u/u.go --
+package u
+
+import "example.com/m/a"
+
+func U() string { return a.Name }
+
+func Unrelated() int { return 1 }
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestU(t *testing.T) {
+	if U() != "a" {
+		t.Fatal(U())
+	}
+}
+
+func TestUnrelated(t *testing.T) {
+	if Unrelated() != 1 {
+		t.Fatal(Unrelated())
+	}
+}
+-- w/w.go --
+package w
+
+import named "example.com/m/a"
+
+func W() string { return named.Name }
+-- w/w_test.go --
+package w
+
+import "testing"
+
+func TestW(t *testing.T) {
+	if W() != "a" {
+		t.Fatal(W())
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- @added/n/n.go --
+package n
+
+func N() int { return 1 }
+-- @added/n/n_test.go --
+package n
+
+import "testing"
+
+func TestN(t *testing.T) {
+	if N() != 1 {
+		t.Fatal(N())
+	}
+}
+-- @renamed/a/a.go --
+package b
+
+const Name = "b"
+
+func Other() int { return 1 }
+-- @renamed/a/a_test.go --
+package b
+
+import "testing"
+
+func TestName(t *testing.T) {
+	if Name != "a" {
+		t.Fatal(Name)
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- @renamed/u/u.go --
+package u
+
+import "example.com/m/a"
+
+func U() string { return b.Name }
+
+func Unrelated() int { return 1 }

@@ -1,0 +1,53 @@
+The C part of a Go file is not only what its functions use. Linker flags matter for every program with the package.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- c/c.go --
+package c
+
+/*
+#cgo LDFLAGS: -lm
+static int twice(int a) { return a * 2; }
+*/
+import "C"
+
+func Twice(i int) int { return int(C.twice(C.int(i))) }
+-- c/c_test.go --
+package c
+
+import "testing"
+
+func TestTwice(t *testing.T) {
+	if Twice(1) != 2 {
+		t.Fatal(Twice(1))
+	}
+}
+
+func TestOther(t *testing.T) {}
+-- u/u.go --
+package u
+
+import _ "example.com/m/c"
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestU(t *testing.T) {}
+-- v/v_test.go --
+package v
+
+import "testing"
+
+func TestV(t *testing.T) {}
+-- @ldflags/c/c.go --
+package c
+
+/*
+#cgo LDFLAGS: -lselectivetesting_missing
+static int twice(int a) { return a * 2; }
+*/
+import "C"
+
+func Twice(i int) int { return int(C.twice(C.int(i))) }

@@ -140,8 +140,11 @@ func (fa *FileAnalyzer) readNew(file string) (*sourceFile, error) {
 
 // compareGroup adds what the differences between both versions affect.
 func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup, old *oldPackage) {
-	unsure := g.usesCgo() || g.isRenamed() || old.importsDiffer(g) ||
-		!slices.Equal(directives(g.old), directives(g.new))
+	unsure := old.importsDiffer(g)
+	unsure = !fa.addDirectives(im, g) || unsure
+	if g.isRenamed() {
+		fa.addWholePackage(im, g.pkgs[0], g.file)
+	}
 
 	variables, inits := g.startsInOtherOrder()
 	unsure = unsure || inits || variables && slices.ContainsFunc(fa.graph.pkgs[testedPackage(g.pkgs[0])], func(d *decl) bool {
@@ -311,9 +314,44 @@ func isFromOutside(pkg *packages.Package, ident *ast.Ident) bool {
 	}
 }
 
-// usesCgo reports whether a file of either version uses cgo.
-func (g *sourceGroup) usesCgo() bool {
-	return slices.ContainsFunc(slices.Concat(g.old, g.new), func(file *sourceFile) bool { return file.usesCgo })
+// addDirectives adds what the directives affect that only one version has. It returns false if that could be anything that
+// depends on the package.
+func (fa *FileAnalyzer) addDirectives(im *impact, g *sourceGroup) bool {
+	differ := make(map[string]int) // How often the new version has a directive more than the old one.
+	for _, file := range g.old {
+		for _, directive := range file.directives {
+			differ[directive]--
+		}
+	}
+	for _, file := range g.new {
+		for _, directive := range file.directives {
+			differ[directive]++
+		}
+	}
+
+	sure := true
+	for directive, more := range differ {
+		switch {
+		case more == 0:
+		case strings.HasPrefix(directive, "//go:debug "):
+			// It changes the settings of the program that the package is built into, which is its own test binary.
+			im.packages = append(im.packages, testedPackage(g.pkgs[0]))
+		case strings.HasPrefix(directive, "//go:linkname "):
+			// If one end needs what the other one provided, programs with either package don't link any more.
+			sure = false
+			if fields := strings.Fields(directive); len(fields) == 3 {
+				for _, target := range fa.graph.linkTargets(fields[2]) {
+					im.dependents = append(im.dependents, target.pkg)
+				}
+			}
+		case strings.HasPrefix(directive, "//go:"):
+			fa.addWholePackage(im, g.pkgs[0], g.file)
+		default:
+			// C code, or what is exported to it. Every program with this package contains it, also if nobody calls it.
+			sure = false
+		}
+	}
+	return sure
 }
 
 // isRenamed reports whether the name of the package was another one in an old file.
@@ -321,16 +359,6 @@ func (g *sourceGroup) isRenamed() bool {
 	return slices.ContainsFunc(g.old, func(file *sourceFile) bool {
 		return !slices.ContainsFunc(g.pkgs, func(pkg *packages.Package) bool { return pkg.Name == file.pkgName })
 	})
-}
-
-// directives returns the directives of some files that belong to no declaration, sorted.
-func directives(files []*sourceFile) []string {
-	var all []string
-	for _, file := range files {
-		all = append(all, file.directives...)
-	}
-	slices.Sort(all)
-	return all
 }
 
 // declChange is a declaration that differs. old is nil if it is new, and new is nil if it is gone.

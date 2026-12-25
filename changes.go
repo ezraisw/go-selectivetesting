@@ -131,8 +131,12 @@ func (fa *FileAnalyzer) addPackageFile(im *impact, file string, origin origin, d
 				// It changes the settings of the program that the package is built into, which is its own test binary.
 				im.packages = append(im.packages, testedPackage(f.pkg))
 			}
+		case f.kind == cgoFile:
+			// Its C code can be used by the whole package. Linker flags in it matter to every program with the package.
+			fa.addWholePackage(im, f.pkg, file)
+			fa.addDependents(im, f.pkg, file)
 		default:
-			// C code can be used by the whole package. Of an excluded file, it is unknown what it did before.
+			// Of an excluded file, it is unknown what it did before.
 			fa.addWholePackage(im, f.pkg, file)
 		}
 	}

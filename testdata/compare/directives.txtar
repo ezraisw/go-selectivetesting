@@ -1,0 +1,227 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- gen/gen.go --
+package gen
+
+//go:generate echo a
+
+func Gen() int { return 1 }
+-- gen/gen_test.go --
+package gen
+
+import "testing"
+
+func TestGen(t *testing.T) {
+	if Gen() != 1 {
+		t.Fatal(Gen())
+	}
+}
+-- embed/a.txt --
+a
+-- embed/b.txt --
+b
+-- embed/e.go --
+package embed
+
+import _ "embed"
+
+//go:embed a.txt
+var text string
+
+//go:embed b.txt
+var other string
+
+func Text() string { return text }
+
+func Other() string { return other }
+-- embed/e_test.go --
+package embed
+
+import "testing"
+
+func TestText(t *testing.T) {
+	if Text() != "a\n" {
+		t.Fatal(Text())
+	}
+}
+
+func TestOther(t *testing.T) {
+	if Other() != "b\n" {
+		t.Fatal(Other())
+	}
+}
+-- a/a.go --
+package a
+
+func secret() int { return 1 }
+
+func other() int { return 2 }
+-- pull/pull.go --
+package pull
+
+import _ "example.com/m/a"
+
+func secret() int
+
+func Value() int { return secret() }
+-- pull/link.go --
+package pull
+
+import _ "unsafe"
+
+//go:linkname secret example.com/m/a.secret
+-- pull/stub.s --
+// Allows functions without a body.
+-- pull/pull_test.go --
+package pull
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() != 1 {
+		t.Fatal(Value())
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- decl/decl.go --
+package decl
+
+func provided() int
+
+func Provided() int { return provided() }
+-- decl/stub.s --
+// Allows functions without a body.
+-- push/push.go --
+package push
+
+import _ "unsafe"
+
+//go:linkname provide example.com/m/decl.provided
+func provide() int { return 1 }
+-- app/app_test.go --
+package app
+
+import (
+	"testing"
+
+	"example.com/m/decl"
+	_ "example.com/m/push"
+)
+
+func TestProvided(t *testing.T) {
+	if decl.Provided() != 1 {
+		t.Fatal(decl.Provided())
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- debug/debug.go --
+package debug
+
+func Debug() {}
+-- debug/debug_test.go --
+package debug
+
+import "testing"
+
+func TestPanicNil(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("no value")
+		}
+	}()
+	panic(nil)
+}
+
+func TestNothing(t *testing.T) {}
+-- debug/user/u_test.go --
+package user
+
+import (
+	"testing"
+
+	_ "example.com/m/debug"
+)
+
+func TestU(t *testing.T) {}
+-- example/example_test.go --
+package example
+
+import "fmt"
+
+func ExampleOne() {
+	fmt.Println("one")
+	// Output: one
+}
+
+func ExampleTwo() {
+	fmt.Println("two")
+	// Output: two
+}
+-- @generate/gen/gen.go --
+package gen
+
+//go:generate echo b
+
+func Gen() int { return 1 }
+-- @pattern/embed/e.go --
+package embed
+
+import _ "embed"
+
+//go:embed b.txt
+var text string
+
+//go:embed b.txt
+var other string
+
+func Text() string { return text }
+
+func Other() string { return other }
+-- @linkname/pull/link.go --
+package pull
+
+import _ "unsafe"
+
+//go:linkname secret example.com/m/a.other
+-- @withfunction/push/push.go --
+package push
+-- @onlydirective/push/push.go --
+package push
+
+import _ "unsafe"
+
+func provide() int { return 1 }
+-- @debug/debug/debug_test.go --
+//go:debug panicnil=1
+package debug
+
+import "testing"
+
+func TestPanicNil(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("no value")
+		}
+	}()
+	panic(nil)
+}
+
+func TestNothing(t *testing.T) {}
+-- @output/example/example_test.go --
+package example
+
+import "fmt"
+
+func ExampleOne() {
+	fmt.Println("one")
+	// Output: one
+}
+
+func ExampleTwo() {
+	fmt.Println("two")
+	// Output: three
+}

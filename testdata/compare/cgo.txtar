@@ -1,0 +1,138 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- reg/reg.go --
+package reg
+
+var Names []string
+-- c/c.go --
+package c
+
+/*
+static int twice(int a) { return a * 2; }
+*/
+import "C"
+
+func Twice(i int) int { return int(C.twice(C.int(i))) }
+
+func Thrice(i int) int { return Twice(i) + i }
+-- c/init.go --
+package c
+
+// static int one(void) { return 1; }
+import "C"
+
+import "example.com/m/reg"
+
+func init() { reg.Names = append(reg.Names, string(rune('0'+C.one()))) }
+
+func One() int { return int(C.one()) }
+-- c/export.go --
+package c
+
+// int call(void);
+import "C"
+
+//export goValue
+func goValue() C.int { return 7 }
+
+func Call() int { return int(C.call()) }
+-- c/call.c --
+#include "_cgo_export.h"
+
+int call(void) { return goValue(); }
+-- c/plain.go --
+package c
+
+func Plain() int { return 1 }
+-- c/c_test.go --
+package c
+
+import "testing"
+
+func check(t *testing.T, got, want int) {
+	t.Helper()
+	if got != want {
+		t.Fatal(got)
+	}
+}
+
+func TestTwice(t *testing.T) { check(t, Twice(1), 2) }
+
+func TestThrice(t *testing.T) { check(t, Thrice(1), 3) }
+
+func TestOne(t *testing.T) { check(t, One(), 1) }
+
+func TestCall(t *testing.T) { check(t, Call(), 7) }
+
+func TestPlain(t *testing.T) { check(t, Plain(), 1) }
+-- u/u_test.go --
+package u
+
+import (
+	"testing"
+
+	_ "example.com/m/c"
+	"example.com/m/reg"
+)
+
+func TestNames(t *testing.T) {
+	if len(reg.Names) != 1 {
+		t.Fatal(reg.Names)
+	}
+}
+-- @gopart/c/c.go --
+package c
+
+/*
+static int twice(int a) { return a * 2; }
+*/
+import "C"
+
+func Twice(i int) int { return int(C.twice(C.int(i))) }
+
+func Thrice(i int) int { return Twice(i) }
+-- @cpart/c/c.go --
+package c
+
+/*
+static int twice(int a) { return a * 3; }
+*/
+import "C"
+
+func Twice(i int) int { return int(C.twice(C.int(i))) }
+
+func Thrice(i int) int { return Twice(i) + i }
+-- @init/c/init.go --
+package c
+
+// static int one(void) { return 1; }
+import "C"
+
+func One() int { return int(C.one()) }
+-- @callback/c/export.go --
+package c
+
+// int call(void);
+import "C"
+
+//export goValue
+func goValue() C.int { return 8 }
+
+func Call() int { return int(C.call()) }
+-- @unexported/c/export.go --
+package c
+
+// int call(void);
+import "C"
+
+func goValue() C.int { return 7 }
+
+func Call() int { return int(C.call()) }
+-- @withoutcgo/c/c.go --
+package c
+
+func Twice(i int) int { return i * 2 }
+
+func Thrice(i int) int { return Twice(i) + i }
