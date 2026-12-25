@@ -102,23 +102,34 @@ var changeCases = map[string]map[string][]string{
 	},
 }
 
-// changeCase is a module from testdata/cases with one of its edits applied.
+// changeCase is a module from testdata/cases or testdata/compare with one of its edits applied.
 type changeCase struct {
-	dir     string
-	basePkg string // The module in dir, unless the case says otherwise.
-	options []Option
-	changed []string
-	usesCgo bool
+	dir        string
+	basePkg    string // The module in dir, unless the case says otherwise.
+	patterns   []string
+	buildFlags []string
+	changed    []changedFile // With their old content.
+	usesCgo    bool          // Or something that needs it.
 }
 
-func applyCase(t *testing.T, name, edit string) changeCase {
+// paths returns the changed files without their old content.
+func (c changeCase) paths() []string {
+	var paths []string
+	for _, file := range c.changed {
+		paths = append(paths, file.path)
+	}
+	return paths
+}
+
+// applyCase writes the module of an archive to a temporary folder, and then makes the edit. If edit is "", it doesn't.
+func applyCase(t *testing.T, folder, name, edit string) changeCase {
 	t.Helper()
-	archive, err := txtar.ParseFile(filepath.Join("testdata", "cases", name+".txtar"))
+	archive, err := txtar.ParseFile(filepath.Join("testdata", folder, name+".txtar"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	c := changeCase{dir: root}
+	c := changeCase{dir: root, patterns: []string{"./..."}}
 
 	var changed []string // Given in the header, relative to the folder of the module.
 	links := make(map[string]string)
@@ -133,9 +144,12 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 				name, value, _ := strings.Cut(arg, "=")
 				switch name {
 				case "-patterns":
-					c.options = append(c.options, WithPatterns(strings.Split(value, ",")...))
+					c.patterns = strings.Split(value, ",")
 				case "-basepkg":
 					c.basePkg = value
+				case "-buildflags":
+					c.buildFlags = append(c.buildFlags, value)
+					c.usesCgo = c.usesCgo || value == "-race"
 				default:
 					t.Fatalf("unknown argument %s", arg)
 				}
@@ -149,13 +163,18 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 		}
 	}
 
-	write := func(name string, data []byte) string {
+	write := func(name string, data []byte) changedFile {
 		path := filepath.Join(root, filepath.FromSlash(name))
+		old, err := os.ReadFile(path)
+		if err != nil {
+			old = nil
+		}
+		file := changedFile{path: path, old: old, origin: compared}
 		if strings.TrimSpace(string(data)) == "DELETE" {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			return path
+			return file
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -163,7 +182,7 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 		if err := os.WriteFile(path, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		return path
+		return file
 	}
 	for _, file := range archive.Files {
 		if !strings.HasPrefix(file.Name, "@") {
@@ -179,6 +198,9 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 			t.Skip(err)
 		}
 	}
+	if edit == "" {
+		return c
+	}
 	for _, file := range archive.Files {
 		if name, ok := strings.CutPrefix(file.Name, "@"+edit+"/"); ok {
 			c.changed = append(c.changed, write(name, file.Data))
@@ -190,7 +212,7 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 	if changed != nil {
 		c.changed = nil
 		for _, path := range changed {
-			c.changed = append(c.changed, filepath.Join(c.dir, filepath.FromSlash(path)))
+			c.changed = append(c.changed, changedFile{path: filepath.Join(c.dir, filepath.FromSlash(path)), origin: compared})
 		}
 	}
 	return c
@@ -205,43 +227,53 @@ func (c changeCase) load(t *testing.T) *FileAnalyzer {
 		}
 		c.basePkg = strings.Fields(string(data))[1]
 	}
-	fa := NewFileAnalyzer(c.basePkg, c.changed, append([]Option{WithModuleDir(c.dir)}, c.options...)...)
+	fa := NewFileAnalyzer(c.basePkg, c.paths(), WithModuleDir(c.dir), WithPatterns(c.patterns...), WithBuildFlags(c.buildFlags...))
 	if err := fa.Load(); err != nil {
 		t.Fatal(err)
 	}
 	return fa
 }
 
-func TestCases(t *testing.T) {
-	t.Parallel()
-	files, err := filepath.Glob(filepath.Join("testdata", "cases", "*.txtar"))
+// shortIDs returns the tests in the form of changeCases, sorted.
+func shortIDs(tests map[testID]struct{}) []string {
+	ids := []string{}
+	for id := range tests {
+		ids = append(ids, strings.TrimPrefix(id.String(), "example.com/"))
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// eachCase calls run for each edit of the modules in a folder of testdata, in parallel.
+func eachCase(t *testing.T, folder string, cases map[string]map[string][]string, run func(t *testing.T, c changeCase, want []string)) {
+	files, err := filepath.Glob(filepath.Join("testdata", folder, "*.txtar"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != len(changeCases) {
-		t.Errorf("testdata/cases has %d modules, but %d have expectations", len(files), len(changeCases))
+	if len(files) != len(cases) {
+		t.Errorf("testdata/%s has %d modules, but %d have expectations", folder, len(files), len(cases))
 	}
 	hasCgo := runsHere(t, "native/c/")
 
-	for name, edits := range changeCases {
+	for name, edits := range cases {
 		for edit, want := range edits {
 			t.Run(name+"/"+edit, func(t *testing.T) {
 				t.Parallel()
-				c := applyCase(t, name, edit)
+				c := applyCase(t, folder, name, edit)
 				if c.usesCgo && !hasCgo {
 					t.Skip("cgo is not available")
 				}
-				fa := c.load(t)
-
-				got := []string{}
-				for id := range selectPaths(fa, c.changed...) {
-					got = append(got, strings.TrimPrefix(id.String(), "example.com/"))
-				}
-				sort.Strings(got)
-				assertEqual(t, "selected tests", got, want)
+				run(t, c, want)
 			})
 		}
 	}
+}
+
+func TestCases(t *testing.T) {
+	t.Parallel()
+	eachCase(t, "cases", changeCases, func(t *testing.T, c changeCase, want []string) {
+		assertEqual(t, "selected tests", shortIDs(selectPaths(c.load(t), c.paths()...)), want)
+	})
 }
 
 // Finding out whether a folder holds a package that matches no pattern reads the folder, so it must not happen for each
@@ -260,7 +292,7 @@ func TestClassify_ManyUnknownFiles(t *testing.T) {
 		changed = append(changed, filepath.Join(dir, "assets", fmt.Sprintf("%d.txt", i)))
 	}
 	start := time.Now()
-	if im := fa.classify(changed); len(im.everything) != len(changed) {
+	if im := fa.classify(listedFiles(changed)); len(im.everything) != len(changed) {
 		t.Errorf("%d reasons to select everything, want %d", len(im.everything), len(changed))
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {

@@ -24,6 +24,7 @@ type sourceFile struct {
 
 // sourceDecl is a function, a method, or one spec of a const, var or type declaration.
 type sourceDecl struct {
+	file         *sourceFile
 	key          string   // "func F", "method T.M", "var a, b", "const X" or "type T".
 	names        []string // What it declares: "F", "T.M", "a" and "b".
 	print        string   // The same as long as nothing that it means can have changed.
@@ -84,6 +85,7 @@ func readSource(name string, content []byte, packageName func(path string) strin
 		p.print(reflect.ValueOf(node))
 		pos := fset.PositionFor(node.Pos(), false)
 		s.decls = append(s.decls, sourceDecl{
+			file:   s,
 			key:    kind + " " + strings.Join(names, ", "),
 			names:  names,
 			print:  p.String(),

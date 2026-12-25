@@ -19,20 +19,20 @@ var defaultIgnore = []string{"*.md", "LICENSE*", ".gitignore", ".editorconfig", 
 //
 // A change is unsure unless a rule says how to follow it. All rules that know a file are added together. If none does,
 // everything is affected, apart from files that can't matter.
-func (fa *FileAnalyzer) classify(paths []string) impact {
+func (fa *FileAnalyzer) classify(files []changedFile) impact {
 	var im impact
-	for _, changed := range paths {
-		abs, err := filepath.Abs(changed)
+	done := fa.compareGoFiles(&im, files)
+	for _, changed := range files {
+		abs, err := filepath.Abs(changed.path)
 		if err != nil {
-			abs = changed
+			abs = changed.path
 		}
-		// Only the folder is resolved, because a symlink is a file of its own.
-		file := filepath.Join(resolveFolder(filepath.Dir(abs)), filepath.Base(abs))
+		file := resolveFile(abs)
 
 		// Each rule has to run, so these can't be combined with ||.
 		known := fa.addMiscUsages(&im, abs, file)
 		for _, name := range append([]linkedPath{{file, true}}, fa.index.linksTo(file)...) {
-			found := fa.addPackageFile(&im, name.path)
+			found := fa.addPackageFile(&im, name.path, changed.origin, done[name.path])
 			found = fa.addEmbeddedFile(&im, name.path) || found
 			found = fa.addTestData(&im, name.path) || found
 			found = fa.addModuleFile(&im, name.path) || found
@@ -103,11 +103,18 @@ func (fa *FileAnalyzer) miscUserDecls(user MiscUser) []*decl {
 	return decls
 }
 
-// addPackageFile adds what a source file of a package affects.
-func (fa *FileAnalyzer) addPackageFile(im *impact, file string) bool {
-	known := false
+// addPackageFile adds what a source file of a package affects. done says that compareGoFiles has added its declarations.
+func (fa *FileAnalyzer) addPackageFile(im *impact, file string, origin origin, done bool) bool {
+	known := done
 	for _, f := range fa.index.files[file] {
 		known = true
+		if done && resolveFile(f.path) == file {
+			continue
+		}
+		if origin != listed && filepath.Ext(file) == ".go" {
+			// It could be compared, but wasn't: git ignores it, it didn't parse, or this package has it through a symlink.
+			fa.addDependents(im, f.pkg, f.path)
+		}
 		switch {
 		case !fa.index.inGraph.Has(f.pkg):
 			im.dependents = append(im.dependents, f.pkg.PkgPath)
@@ -137,11 +144,23 @@ func (fa *FileAnalyzer) addPackageFile(im *impact, file string) bool {
 	for _, pkg := range fa.index.folders[filepath.Dir(file)] {
 		known = true
 		fa.addWholePackage(im, pkg, file)
+		if origin != listed {
+			fa.addDependents(im, pkg, file)
+		}
 	}
 	return known
 }
 
-// addWholePackage adds everything that a file of a package could affect.
+// addDependents adds every test that a file of a package could ever have affected, also through code that is gone.
+func (fa *FileAnalyzer) addDependents(im *impact, pkg *packages.Package, file string) {
+	if strings.HasSuffix(file, "_test.go") {
+		im.packages = append(im.packages, testedPackage(pkg)) // It is only part of its own test binary.
+	} else {
+		im.dependents = append(im.dependents, testedPackage(pkg))
+	}
+}
+
+// addWholePackage adds everything that a file of a package can affect as the package is now.
 func (fa *FileAnalyzer) addWholePackage(im *impact, pkg *packages.Package, file string) {
 	switch {
 	case strings.HasSuffix(file, "_test.go"):

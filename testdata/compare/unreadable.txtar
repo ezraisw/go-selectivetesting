@@ -1,0 +1,42 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/broken.go --
+package p
+
+func Value() int { return 1
+
+func init() { panic("lost with the rest of the file") }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() != 1 {
+		t.Fatal(Value())
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- u/u.go --
+package u
+
+import _ "example.com/m/p"
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestU(t *testing.T) {}
+-- v/v_test.go --
+package v
+
+import "testing"
+
+func TestV(t *testing.T) {}
+-- @fixed/p/broken.go --
+package p
+
+func Value() int { return 1 }

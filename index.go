@@ -359,6 +359,16 @@ func isBelow(path, folder string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(folder, string(filepath.Separator))+string(filepath.Separator)) && path != folder
 }
 
+// resolveFile returns the path that a file has in the index. Only its folder is resolved, because a symlink is a file of
+// its own.
+func resolveFile(file string) string {
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		abs = file
+	}
+	return filepath.Join(resolveFolder(filepath.Dir(abs)), filepath.Base(abs))
+}
+
 // resolveFolder returns the absolute path of a folder without symlinks. If it doesn't exist, that applies to the part
 // that does.
 func resolveFolder(folder string) string {

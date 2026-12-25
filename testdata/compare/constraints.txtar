@@ -1,0 +1,79 @@
+args: -buildflags=-tags=integration
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/plain.go --
+package p
+
+func Plain() int { return 1 }
+-- p/neighbour.go --
+package p
+
+func Neighbour() int { return 1 }
+-- p/tagged.go --
+//go:build integration
+
+package p
+
+func Tagged() int { return 1 }
+-- p/excluded.go --
+//go:build other
+
+package p
+
+func Tagged() int { return 2 }
+-- p/p_plan9.go --
+package p
+
+func init() { panic("not here") }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestPlain(t *testing.T) {
+	if Plain() != 1 {
+		t.Fatal(Plain())
+	}
+}
+
+func TestNeighbour(t *testing.T) {
+	if Neighbour() != 1 {
+		t.Fatal(Neighbour())
+	}
+}
+
+func TestTagged(t *testing.T) {
+	if Tagged() != 1 {
+		t.Fatal(Tagged())
+	}
+}
+-- @excluded/p/excluded.go --
+//go:build other
+
+package p
+
+func Tagged() int { return 3 }
+
+func init() { panic("not here") }
+-- @othersystem/p/p_plan9.go --
+package p
+
+func init() { panic("not here either") }
+-- @tagged/p/tagged.go --
+//go:build integration
+
+package p
+
+func Tagged() int { return 3 }
+-- @constraint/p/plain.go --
+//go:build !other
+
+package p
+
+func Plain() int { return 1 }
+-- @included/p/excluded.go --
+package p
+
+func Tagged2() int { return 3 }

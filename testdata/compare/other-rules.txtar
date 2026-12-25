@@ -1,0 +1,76 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- e/doc.go --
+// Package e embeds its own documentation.
+//
+// It says hello.
+package e
+-- e/e.go --
+package e
+
+import _ "embed"
+
+//go:embed doc.go
+var doc string
+
+func Doc() string { return doc }
+
+func Other() int { return 1 }
+-- e/e_test.go --
+package e
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDoc(t *testing.T) {
+	if !strings.Contains(Doc(), "says hello") {
+		t.Fatal(Doc())
+	}
+}
+
+func TestOther(t *testing.T) {
+	if Other() != 1 {
+		t.Fatal(Other())
+	}
+}
+-- parse/parse.go --
+package parse
+-- parse/testdata/input.go --
+package input
+
+func Input() {}
+-- parse/parse_test.go --
+package parse
+
+import (
+	"go/parser"
+	"go/token"
+	"testing"
+)
+
+func TestParse(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "testdata/input.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Decls) != 1 {
+		t.Fatal(len(file.Decls))
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- @embedded/e/doc.go --
+// Package e embeds its own documentation.
+//
+// It says goodbye.
+package e
+-- @testdata/parse/testdata/input.go --
+package input
+
+func Input() {}
+
+func Output() {}

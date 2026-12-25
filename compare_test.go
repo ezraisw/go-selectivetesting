@@ -1,0 +1,131 @@
+package selectivetesting
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"testing"
+)
+
+// compareCases says which tests each edit of the modules in testdata/compare selects if the old content of the changed
+// files is known. The format is the one of changeCases.
+var compareCases = map[string]map[string][]string{
+	"constants": {
+		"atend":       {},
+		"inmiddle":    {"m/c.TestB", "m/c.TestC"},
+		"aboveiota":   {"m/c.TestSize"},
+		"expression":  {"m/c.TestA", "m/c.TestB", "m/c.TestC"},
+		"repeated":    {"m/c.TestFirst", "m/c.TestSecond"},
+		"withoutiota": {},
+	},
+	"constraints": {
+		"excluded": {}, "othersystem": {}, "included": {},
+		"tagged": {"m/p.TestTagged"}, "constraint": {"m/p.TestPlain"},
+	},
+	"constraints-race": {"race": {"m/p.TestMode"}, "norace": {}},
+	"functions": {
+		"changed":     {"m/p.TestTwice", "m/u.TestDouble"},
+		"reformatted": {}, "moved": {}, "unused": {},
+		"test":         {"m/p.TestLong"},
+		"hidesbuiltin": {"m/p.TestLong"}, "newfile": {"m/p.TestLong"},
+	},
+	"other-rules": {
+		"embedded": {"m/e.TestDoc"},
+		"testdata": {"m/parse.TestNothing", "m/parse.TestParse"},
+	},
+	"symlinked-file": {
+		// In q, the file is a symlink, which is not compared.
+		"changed": {"m/p.TestTwo", "m/q.TestOne", "m/q.TestTwo", "m/u.TestU"},
+	},
+	"unreadable":           {"fixed": {"m/p.TestNothing", "m/p.TestValue", "m/u.TestU"}},
+	"unreadable-test-file": {"fixed": {"m/p.TestValue"}},
+}
+
+func TestCompare(t *testing.T) {
+	t.Parallel()
+	eachCase(t, "compare", compareCases, func(t *testing.T, c changeCase, want []string) {
+		fa := c.load(t)
+		assertEqual(t, "selected tests", shortIDs(fa.follow(fa.classify(c.changed))), want)
+	})
+}
+
+// The loader leaves out files that import "C" if cgo is off, although no build constraint says so.
+func TestCompare_CgoOff(t *testing.T) {
+	t.Setenv("CGO_ENABLED", "0")
+	dir := writeModule(t, map[string]string{
+		"p/c.go":      "package p\n\nimport \"C\"\n\nfunc init() { new() }\n",
+		"p/p.go":      "package p\n",
+		"p/p_test.go": "package p" + emptyTest,
+	})
+	changed := changedFile{filepath.Join(dir, "p", "c.go"), []byte("package p\n\nimport \"C\"\n\nfunc init() { old() }\n"), compared}
+	fa := loadModule(t, dir)
+	assertEqual(t, "selected tests", sortedIDs(fa.follow(fa.classify([]changedFile{changed}))), []string{})
+}
+
+// The other rules see a file that is compared too, although nothing changed in its declarations.
+func TestCompare_MiscUsages(t *testing.T) {
+	t.Parallel()
+	const old = "package p\n\n// Limit is one.\nconst Limit = 1\n"
+	dir := writeModule(t, map[string]string{
+		"p/p.go":      "package p\n\n// Limit is the first of all numbers.\nconst Limit = 1\n",
+		"p/p_test.go": "package p" + emptyTest,
+		"q/q_test.go": "package q" + emptyTest,
+	})
+	changed := []changedFile{{filepath.Join(dir, "p", "p.go"), []byte(old), compared}}
+	assertEqual(t, "without the setting", sortedIDs(func() map[testID]struct{} {
+		fa := loadModule(t, dir)
+		return fa.follow(fa.classify(changed))
+	}()), []string{})
+
+	fa := loadModule(t, dir, WithMiscUsages(MiscUsage{
+		Regexp: regexp.MustCompile(`p\.go$`), UsedBy: []MiscUser{{PkgPath: tempPkg + "/q", All: true}},
+	}))
+	assertEqual(t, "with the setting", sortedIDs(fa.follow(fa.classify(changed))), []string{tempPkg + "/q.TestIt"})
+}
+
+// An unreadable file selects what it does in a list of files, and whatever it may have lost.
+func TestCompare_Unreadable(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"p/gen.go":     "package p\n\nfunc Used() {}\n",
+		"p/p.go":       "package p\n",
+		"p/p_test.go":  "package p" + emptyTest,
+		"u/u.go":       "package u\n\nimport _ \"example.com/m/p\"\n",
+		"u/u_test.go":  "package u" + emptyTest,
+		"v/v_test.go":  "package v" + emptyTest,
+		"vendored.txt": "",
+	})
+	fa := loadModule(t, dir)
+	all := []string{tempPkg + "/p.TestIt", tempPkg + "/u.TestIt"}
+	for name, want := range map[string][]string{
+		"p/gen.go":       all,
+		"p/gone.go":      all,
+		"p/p_test.go":    all[:1],
+		"p/gone_test.go": all[:1],
+	} {
+		file := changedFile{path: filepath.Join(dir, filepath.FromSlash(name)), origin: unreadable}
+		assertEqual(t, name, sortedIDs(fa.follow(fa.classify([]changedFile{file}))), want)
+	}
+}
+
+func TestBuildContext(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{"m.go": "package m\n"})
+	ctx, err := loadModule(t, dir, WithBuildFlags("-tags=one,two")).buildContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, "tags", ctx.BuildTags, []string{"one", "two"})
+	if ctx.GOOS == "" || ctx.GOARCH == "" || ctx.Compiler == "" || len(ctx.ReleaseTags) == 0 {
+		t.Errorf("incomplete: %+v", ctx)
+	}
+
+	// If the settings are unknown, nothing is compared.
+	if err := os.WriteFile(filepath.Join(dir, "m_test.go"), []byte("package m"+emptyTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fa := loadModule(t, dir)
+	fa.buildFlags = []string{"-unknown"}
+	file := changedFile{filepath.Join(dir, "m.go"), []byte("package m\n"), compared}
+	assertEqual(t, "without settings", sortedIDs(fa.follow(fa.classify([]changedFile{file}))), []string{tempPkg + ".TestIt"})
+}

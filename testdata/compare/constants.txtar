@@ -1,0 +1,190 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- c/c.go --
+package c
+
+const (
+	A = iota
+	B
+	C
+)
+
+const (
+	Kind = "kind"
+	Size = iota
+)
+
+const (
+	First = 1
+	Second
+)
+
+const (
+	X = 10
+	Y = 20
+)
+-- c/c_test.go --
+package c
+
+import "testing"
+
+func check(t *testing.T, got, want int) {
+	t.Helper()
+	if got != want {
+		t.Fatal(got)
+	}
+}
+
+func TestA(t *testing.T)      { check(t, A, 0) }
+func TestB(t *testing.T)      { check(t, B, 1) }
+func TestC(t *testing.T)      { check(t, C, 2) }
+func TestSize(t *testing.T)   { check(t, Size, 1) }
+func TestFirst(t *testing.T)  { check(t, First, 1) }
+func TestSecond(t *testing.T) { check(t, Second, 1) }
+func TestX(t *testing.T)      { check(t, X, 10) }
+func TestY(t *testing.T)      { check(t, Y, 20) }
+-- @atend/c/c.go --
+package c
+
+const (
+	A = iota
+	B
+	C
+	D
+)
+
+const (
+	Kind = "kind"
+	Size = iota
+)
+
+const (
+	First = 1
+	Second
+)
+
+const (
+	X = 10
+	Y = 20
+)
+-- @inmiddle/c/c.go --
+package c
+
+const (
+	A = iota
+	New
+	B
+	C
+)
+
+const (
+	Kind = "kind"
+	Size = iota
+)
+
+const (
+	First = 1
+	Second
+)
+
+const (
+	X = 10
+	Y = 20
+)
+-- @aboveiota/c/c.go --
+package c
+
+const (
+	A = iota
+	B
+	C
+)
+
+const (
+	Kind = "kind"
+	New  = "new"
+	Size = iota
+)
+
+const (
+	First = 1
+	Second
+)
+
+const (
+	X = 10
+	Y = 20
+)
+-- @expression/c/c.go --
+package c
+
+const (
+	A = iota + 1
+	B
+	C
+)
+
+const (
+	Kind = "kind"
+	Size = iota
+)
+
+const (
+	First = 1
+	Second
+)
+
+const (
+	X = 10
+	Y = 20
+)
+-- @repeated/c/c.go --
+package c
+
+const (
+	A = iota
+	B
+	C
+)
+
+const (
+	Kind = "kind"
+	Size = iota
+)
+
+const (
+	First = 2
+	Second
+)
+
+const (
+	X = 10
+	Y = 20
+)
+-- @withoutiota/c/c.go --
+package c
+
+const (
+	A = iota
+	B
+	C
+)
+
+const (
+	Kind = "kind"
+	Size = iota
+)
+
+const (
+	First = 1
+	Between
+	Second
+)
+
+const (
+	X   = 10
+	New = 15
+	Y   = 20
+)

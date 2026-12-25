@@ -1,0 +1,59 @@
+link: q/shared.go ../p/shared.go
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/shared.go --
+package shared
+
+func One() int { return 1 }
+
+func Two() int { return 2 }
+-- p/p_test.go --
+package shared
+
+import "testing"
+
+func TestOne(t *testing.T) {
+	if One() != 1 {
+		t.Fatal(One())
+	}
+}
+
+func TestTwo(t *testing.T) {
+	if Two() != 2 {
+		t.Fatal(Two())
+	}
+}
+-- q/q_test.go --
+package shared
+
+import "testing"
+
+func TestOne(t *testing.T) {
+	if One() != 1 {
+		t.Fatal(One())
+	}
+}
+
+func TestTwo(t *testing.T) {
+	if Two() != 2 {
+		t.Fatal(Two())
+	}
+}
+-- u/u.go --
+package u
+
+import _ "example.com/m/q"
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestU(t *testing.T) {}
+-- @changed/p/shared.go --
+package shared
+
+func One() int { return 1 }
+
+func Two() int { return 3 }

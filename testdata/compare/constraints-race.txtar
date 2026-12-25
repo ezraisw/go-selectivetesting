@@ -1,0 +1,53 @@
+args: -buildflags=-race
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/race.go --
+//go:build race
+
+package p
+
+func Mode() string { return "race" }
+
+func Other() int { return 1 }
+-- p/norace.go --
+//go:build !race
+
+package p
+
+func Mode() string { return "" }
+
+func Other() int { return 1 }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestMode(t *testing.T) {
+	if Mode() != "race" {
+		t.Fatal(Mode())
+	}
+}
+
+func TestOther(t *testing.T) {
+	if Other() != 1 {
+		t.Fatal(Other())
+	}
+}
+-- @race/p/race.go --
+//go:build race
+
+package p
+
+func Mode() string { return "slow" }
+
+func Other() int { return 1 }
+-- @norace/p/norace.go --
+//go:build !race
+
+package p
+
+func Mode() string { return "fast" }
+
+func Other() int { return 1 }

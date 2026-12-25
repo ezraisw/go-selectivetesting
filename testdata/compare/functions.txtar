@@ -1,0 +1,148 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+import "strings"
+
+func Upper(s string) string { return strings.ToUpper(s) }
+
+func Twice(s string) string { return s + s }
+
+func Long(s string) bool { return len(s) > 3 }
+-- p/other.go --
+package p
+
+func Empty() string { return "" }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestUpper(t *testing.T) {
+	if Upper("a") != "A" {
+		t.Fatal(Upper("a"))
+	}
+}
+
+func TestTwice(t *testing.T) {
+	if Twice("a") != "aa" {
+		t.Fatal(Twice("a"))
+	}
+}
+
+func TestLong(t *testing.T) {
+	if !Long("abcd") {
+		t.Fatal(Long("abcd"))
+	}
+}
+-- u/u.go --
+package u
+
+import "example.com/m/p"
+
+func Double(s string) string { return p.Twice(s) }
+
+func Other() string { return p.Empty() }
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestDouble(t *testing.T) {
+	if Double("b") != "bb" {
+		t.Fatal(Double("b"))
+	}
+}
+
+func TestOther(t *testing.T) {
+	if Other() != "" {
+		t.Fatal(Other())
+	}
+}
+-- @changed/p/p.go --
+package p
+
+import "strings"
+
+func Upper(s string) string { return strings.ToUpper(s) }
+
+func Twice(s string) string { return s }
+
+func Long(s string) bool { return len(s) > 3 }
+-- @reformatted/p/p.go --
+// Package p has a comment now.
+package p
+
+import (
+	"strings"
+)
+
+// Upper returns s in upper case.
+func Upper(s string) string {
+	return strings.ToUpper(s)
+}
+
+func Twice(s string) string {
+	return s + s // Two of them.
+}
+
+//go:generate echo
+
+func Long(s string) bool {
+	return len(s) > 3
+}
+-- @moved/p/p.go --
+package p
+
+import "strings"
+
+func Upper(s string) string { return strings.ToUpper(s) }
+
+func Long(s string) bool { return len(s) > 3 }
+-- @moved/p/other.go --
+package p
+
+func Twice(s string) string { return s + s }
+
+func Empty() string { return "" }
+-- @test/p/p_test.go --
+package p
+
+import "testing"
+
+func TestUpper(t *testing.T) {
+	if Upper("a") != "A" {
+		t.Fatal(Upper("a"))
+	}
+}
+
+func TestTwice(t *testing.T) {
+	if Twice("a") != "aa" {
+		t.Fatal(Twice("a"))
+	}
+}
+
+func TestLong(t *testing.T) {
+	if !Long("abc") {
+		t.Fatal(Long("abc"))
+	}
+}
+-- @unused/p/other.go --
+package p
+
+func Empty() string { return "" }
+
+func Unused() string { return Twice("b") }
+-- @hidesbuiltin/p/other.go --
+package p
+
+func Empty() string { return "" }
+
+func len(s string) int { return 0 }
+-- @newfile/p/new.go --
+package p
+
+func len(s string) int { return 0 }

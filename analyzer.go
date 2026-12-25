@@ -3,10 +3,12 @@ package selectivetesting
 import (
 	"encoding/json"
 	"fmt"
+	"go/build"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 )
@@ -40,6 +42,8 @@ type FileAnalyzer struct {
 	ignore     []string
 	testAll    bool
 
+	buildContext func() (*build.Context, error) // See askBuildContext, which it asks once.
+
 	// Set by Load.
 	loaded    *loaded
 	graph     *graph
@@ -59,6 +63,7 @@ func NewFileAnalyzer(basePkg string, notableFileNames []string, options ...Optio
 		basePkg:          basePkg,
 		notableFileNames: util.SetFrom(notableFileNames),
 	}
+	fa.buildContext = sync.OnceValues(fa.askBuildContext)
 	fa.setLoaded(&loaded{})
 
 	fa.applyOptions(defaultOptions)
@@ -106,7 +111,7 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 		return testedPkgs, -1
 	}
 
-	im := fa.classify(fa.notableFileNames.ToSlice())
+	im := fa.classify(listedFiles(fa.notableFileNames.ToSlice()))
 	notablePkgs := util.NewSet[string]()
 	for _, d := range im.decls {
 		notablePkgs.Add(d.pkg)

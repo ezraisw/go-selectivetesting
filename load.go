@@ -1,7 +1,11 @@
 package selectivetesting
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"go/build"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -74,6 +78,37 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 		return nil, err
 	}
 	return l, nil
+}
+
+// askBuildContext asks the go command for the settings that decide which files it builds. The ones that this program was
+// built with can differ, for example through GOFLAGS or -race.
+func (fa *FileAnalyzer) askBuildContext() (*build.Context, error) {
+	fields := []string{
+		"{{context.Compiler}}", "{{context.GOOS}}", "{{context.GOARCH}}", "{{context.CgoEnabled}}",
+		`{{join context.BuildTags ","}}`, `{{join context.ToolTags ","}}`, `{{join context.ReleaseTags ","}}`,
+	}
+	cmd := exec.Command("go", slices.Concat([]string{"list"}, fa.buildFlags, []string{"-f", strings.Join(fields, "|"), "unsafe"})...)
+	cmd.Dir = fa.moduleDir
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			err = fmt.Errorf("go list: %s", bytes.TrimSpace(exitErr.Stderr))
+		}
+		return nil, err
+	}
+
+	values := strings.Split(strings.TrimSpace(string(out)), "|")
+	if len(values) != len(fields) {
+		return nil, fmt.Errorf("go list: unexpected output %q", out)
+	}
+	list := func(value string) []string {
+		return strings.FieldsFunc(value, func(r rune) bool { return r == ',' })
+	}
+	ctx := build.Default
+	ctx.Compiler, ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = values[0], values[1], values[2], values[3] == "true"
+	ctx.BuildTags, ctx.ToolTags, ctx.ReleaseTags = list(values[4]), list(values[5]), list(values[6])
+	return &ctx, nil
 }
 
 // moduleFolder returns the folder of the module that contains a folder: the closest one with a go.mod. If there is none,

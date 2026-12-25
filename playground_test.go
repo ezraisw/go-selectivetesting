@@ -79,7 +79,7 @@ func selectFiles(t *testing.T, fa *FileAnalyzer, paths ...string) map[testID]str
 
 // selectPaths returns the tests selected for changed files, given by absolute path.
 func selectPaths(fa *FileAnalyzer, paths ...string) map[testID]struct{} {
-	return fa.follow(fa.classify(paths))
+	return fa.follow(fa.classify(listedFiles(paths)))
 }
 
 // goInPlayground runs a go command in the playground and returns its standard output.
