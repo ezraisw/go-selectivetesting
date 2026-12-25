@@ -17,7 +17,7 @@ $ go install github.com/ezraisw/go-selectivetesting/cmd/selectivetesting@latest
 The following flag arguments can be passed in to the CLI command.
 
 ```
-$ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." -depth=10 pkg/package1/changedfile1.go pkg/package1/changedfile2.go pkg/package2/changedfile3.go
+$ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." pkg/package1/changedfile1.go pkg/package1/changedfile2.go pkg/package2/changedfile3.go
 ```
 
 - `-analyzeroutpath=<string>`
@@ -29,7 +29,7 @@ $ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." -depth=10
 - `-cfgpath=<string>`
   Config file to use for command configuration.
 - `-depth=<int>`
-  Depth of the test search from input files.
+  Maximum depth of the test search from input files. Unlimited if not set, or if 0 or less. With a limit, affected tests that are further away are missed, and the search is not faster.
 - `-gotestargs=<string>`
   The arguments to pass to the go test command, separated by spaces. Quote arguments that contain spaces, e.g. `-gotestargs="-v -ldflags='-s -w'"`. The arguments will be put at the end of the command.
 - `-gotestparallel=int`
@@ -57,7 +57,6 @@ A configuration JSON file can also be passed in instead with `-cfgpath=<string>`
   "prettyOutput": true,
   "patterns": ["./..."],
   "moduleDir": ".",
-  "depth": 10,
   "buildFlags": ["mycustombuildflag"],
   "testAll": false,
   "analyzerOutPath": "analyzer.json",
@@ -116,11 +115,13 @@ Input files that no longer exist are treated as deleted, with a warning on stder
 
 The packages must compile. Otherwise the command fails, since tests could be missed.
 
-### Interfaces
+### Methods and Interfaces
 
-When a method changes, callers of the interfaces it implements are also reached, whichever implementation they really use. Going through an interface counts as one step of `-depth`, so a test that calls the method directly through an interface needs a depth of at least 2.
+A method can be called without its name appearing anywhere, through an interface or reflection. So when a method changes, everything that uses its type is reached: whoever calls the method needs a value of that type. This also covers interfaces such as `http.Handler` and test suites.
 
-This does not cover generic types or interfaces declared outside the loaded packages, such as `http.Handler`.
+Tests that only use a mock are not selected when the real implementation changes.
+
+With a limited `-depth`, the way through the type takes more steps than a direct call.
 
 ### JSON Output
 

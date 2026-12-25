@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -61,7 +62,6 @@ type FileAnalyzer struct {
 }
 
 var defaultOptions = []Option{
-	WithDepth(1),
 	WithPatterns("./..."),
 }
 
@@ -153,9 +153,59 @@ func (fa *FileAnalyzer) Load() error {
 		fa.analyzeImplicits(pkg)
 	}
 
-	fa.analyzeInterfaces(pkgs)
+	fa.analyzeMethods(pkgs)
 
 	return nil
+}
+
+// analyzeMethods records the receiver type of each method as its user.
+//
+// A method can be called without a visible usage, through an interface or reflection. But whoever calls it needs a value
+// of the receiver type, and some code had to name that type to create the value. So the users of the type are the ones
+// that can be affected.
+func (fa *FileAnalyzer) analyzeMethods(pkgs []*packages.Package) {
+	ifaceMethods := make(map[string]util.Set[string]) // The names of all interface methods, by package.
+	for _, pkg := range pkgs {
+		names := util.MapGetOrCreate(ifaceMethods, strings.TrimSuffix(pkg.PkgPath, "_test"), func() util.Set[string] {
+			return util.NewSet[string]()
+		})
+		for _, file := range pkg.Syntax {
+			ast.Inspect(file, func(n ast.Node) bool {
+				if iface, ok := n.(*ast.InterfaceType); ok {
+					for _, method := range iface.Methods.List {
+						for _, name := range method.Names {
+							names.Add(name.Name)
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+
+	for objName, def := range fa.definitions {
+		f, ok := def.obj.(*types.Func)
+		if !ok {
+			continue
+		}
+		recv := f.Type().(*types.Signature).Recv()
+		if recv == nil {
+			continue
+		}
+		// Reflection can't call an unexported method, and only interfaces of the same package can have it.
+		if !f.Exported() && !ifaceMethods[strings.TrimSuffix(f.Pkg().Path(), "_test")].Has(f.Name()) {
+			continue
+		}
+
+		for _, typeName := range getUsedTypeNames(recv.Type()) {
+			typeDef := fa.getDefinition(typeName)
+			if typeDef == nil {
+				continue
+			}
+			def.usedByObjNames.Add(types.ObjectString(typeName, nil))
+			typeDef.usingObjNames.Add(objName)
+		}
+	}
 }
 
 // packageErrors returns the errors found in the loaded packages and in their dependencies within the base package.
@@ -389,6 +439,11 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 }
 
 func (fa *FileAnalyzer) testsFromUsages(testedPkgs map[string]*TestedPackage) {
+	depth := fa.depth
+	if depth <= 0 {
+		depth = math.MaxInt
+	}
+
 	// Multi-source BFS.
 	queued := make(map[string]*traversal)
 	queue := make(traversalPQ, 0)
@@ -402,7 +457,7 @@ func (fa *FileAnalyzer) testsFromUsages(testedPkgs map[string]*TestedPackage) {
 
 		t := &traversal{
 			objName:   objName,
-			stepsLeft: fa.depth,
+			stepsLeft: depth,
 		}
 		heap.Push(&queue, t)
 		queued[objName] = t
@@ -461,56 +516,12 @@ func (fa *FileAnalyzer) testsFromUsages(testedPkgs map[string]*TestedPackage) {
 	}
 }
 
-// testsRunBy returns the tests to run when def is affected.
-//
-// Methods in test files are often called without a visible usage: test suites call them through reflection and mocks
-// through an interface. For those, it returns the tests that use the receiver type, directly or through other
-// declarations in test files.
+// testsRunBy returns def itself if it is a test, or every test of its package if it is TestMain.
 func (fa *FileAnalyzer) testsRunBy(def *definition) []*types.Func {
 	f, ok := def.obj.(*types.Func)
 	if !ok || !strings.HasSuffix(def.fileName, "_test.go") {
 		return nil
 	}
-	if tests := fa.testsStartedBy(f); len(tests) > 0 {
-		return tests
-	}
-
-	recv := f.Type().(*types.Signature).Recv()
-	if recv == nil {
-		return nil
-	}
-
-	var tests []*types.Func
-	visited := util.NewSet[string]()
-	var visit func(objName string)
-	visit = func(objName string) {
-		if visited.Has(objName) {
-			return
-		}
-		visited.Add(objName)
-
-		userDef := fa.definitions[objName]
-		if userDef == nil || !strings.HasSuffix(userDef.fileName, "_test.go") {
-			return
-		}
-		if f, ok := userDef.obj.(*types.Func); ok {
-			if started := fa.testsStartedBy(f); len(started) > 0 {
-				tests = append(tests, started...)
-				return
-			}
-		}
-		for userObjName := range userDef.usedByObjNames {
-			visit(userObjName)
-		}
-	}
-	for _, typeName := range getUsedTypeNames(recv.Type()) {
-		visit(types.ObjectString(typeName, nil))
-	}
-	return tests
-}
-
-// testsStartedBy returns f itself if it is a test, or every test of its package if it is TestMain.
-func (fa *FileAnalyzer) testsStartedBy(f *types.Func) []*types.Func {
 	if fa.testFuncs.Has(f) {
 		return []*types.Func{f}
 	}

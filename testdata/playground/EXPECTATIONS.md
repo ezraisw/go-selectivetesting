@@ -27,10 +27,10 @@ A row marked "known miss" describes what should happen, but doesn't yet. Its che
 | Change | Must select | Must not select | Status | Why |
 |---|---|---|---|---|
 | `money/limits.go` | `money.TestMaxCents`, `money.TestPriceAlias` | `shipping` | | Constants and aliases are followed by name |
-| `money/json.go` | `httpapi.TestGetOrder` | `shipping`, `cache` | known miss | `encoding/json` calls `MarshalJSON` |
+| `money/json.go` | `httpapi.TestGetOrder` | `shipping`, `cache` | | `encoding/json` calls `MarshalJSON` |
 | `money/amount.go` | `money.TestAdd`, `shop.TestGiftPlugin` | `shipping` | known miss | The plugin module uses `money` |
-| `cache/get.go` | `cache.TestGet`, `store.TestSave`, `order.TestServiceSuite` | `money`, `shipping` | known miss | Methods of generic types |
-| `store/memory.go` | `store`, `httpapi.TestGetOrder`, `order.TestServiceSuite` | `order.TestPlaceWithMock`, `shipping` | known miss | Only users of the real store can notice |
+| `cache/get.go` | `cache.TestGet`, `store.TestSave`, `order.TestServiceSuite` | `money`, `shipping` | | Methods of generic types |
+| `store/memory.go` | `store`, `httpapi.TestGetOrder`, `order.TestServiceSuite` | `order.TestPlaceWithMock`, `shipping` | | Only users of the real store can notice |
 | `store/seed.sql` | `store.TestSeeded`, `httpapi.TestGetOrder` | `order.TestPlaceWithMock`, `shipping` | known miss | Embedded file |
 | `store/testdata/extra.sql` | `store`, `httpapi.TestGetOrder` | `order.TestPlaceWithMock`, `shipping` | known miss | Two rules apply: embedded, and test data |
 | `pricing/register.go` | `pricing`, `order`, `httpapi` | `shipping`, `money` | known miss | `init()` runs in every package that depends on it |

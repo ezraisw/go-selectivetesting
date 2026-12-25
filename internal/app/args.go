@@ -25,7 +25,7 @@ func parseArgs() (cfg config, notablePaths []string, err error) {
 	flag.Var(&cfgFromFlag.Patterns, "patterns", "Patterns to use for package search.")
 	flag.StringVar(&cfgFromFlag.ModuleDir, "moduledir", "", "Path to the directory of the module.")
 	flag.StringVar(&cfgFromFlag.BasePkg, "basepkg", "", "Base package path/module name, will be used instead of <modulepath>/go.mod.")
-	flag.IntVar(&cfgFromFlag.Depth, "depth", 0, "Depth of the test search from input files.")
+	flag.IntVar(&cfgFromFlag.Depth, "depth", 0, "Maximum depth of the test search from input files. Affected tests that are further away are missed. Unlimited if not set.")
 	flag.Var(&cfgFromFlag.BuildFlags, "buildflags", "Build flags to use.")
 	flag.BoolVar(&cfgFromFlag.TestAll, "testall", false, "Override output with list of all packages within its groups.")
 	flag.StringVar(&cfgFromFlag.AnalyzerOutPath, "analyzeroutpath", "", "Path to output debug information for analyzer.")

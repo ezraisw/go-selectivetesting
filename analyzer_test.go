@@ -63,6 +63,10 @@ func assertSelected(t *testing.T, got, want map[string][]string) {
 
 func TestDetermineTests_Depth(t *testing.T) {
 	patterns := selectivetesting.WithPatterns("./chain", "./chainext")
+	everything := map[string][]string{
+		"chain":    {"TestLeaf", "TestMid", "TestTop"},
+		"chainext": {"TestUseLeaf"},
+	}
 
 	tests := []struct {
 		name    string
@@ -70,8 +74,9 @@ func TestDetermineTests_Depth(t *testing.T) {
 		want    map[string][]string
 	}{
 		{
-			name: "default reaches direct users only",
-			want: map[string][]string{"chain": {"TestLeaf"}},
+			name:    "one step reaches direct users only",
+			options: []selectivetesting.Option{selectivetesting.WithDepth(1)},
+			want:    map[string][]string{"chain": {"TestLeaf"}},
 		},
 		{
 			name:    "two steps cross into other packages",
@@ -84,10 +89,21 @@ func TestDetermineTests_Depth(t *testing.T) {
 		{
 			name:    "three steps reach the whole chain",
 			options: []selectivetesting.Option{selectivetesting.WithDepth(3)},
-			want: map[string][]string{
-				"chain":    {"TestLeaf", "TestMid", "TestTop"},
-				"chainext": {"TestUseLeaf"},
-			},
+			want:    everything,
+		},
+		{
+			name: "default is unlimited",
+			want: everything,
+		},
+		{
+			name:    "zero is unlimited",
+			options: []selectivetesting.Option{selectivetesting.WithDepth(0)},
+			want:    everything,
+		},
+		{
+			name:    "negative is unlimited",
+			options: []selectivetesting.Option{selectivetesting.WithDepth(-1)},
+			want:    everything,
 		},
 	}
 	for _, tt := range tests {
@@ -131,7 +147,7 @@ func TestDetermineTests_TestAll(t *testing.T) {
 
 // A value whose inferred type is an alias must count as a direct use of the aliased type.
 func TestDetermineTests_InferredAlias(t *testing.T) {
-	got := selectTests(t, "aliased/target.go", selectivetesting.WithPatterns("./aliased"))
+	got := selectTests(t, "aliased/target.go", selectivetesting.WithPatterns("./aliased"), selectivetesting.WithDepth(1))
 	assertSelected(t, got, map[string][]string{"aliased": {"TestInferredAlias"}})
 }
 
@@ -193,10 +209,16 @@ func TestDetermineTests_InterfaceImplementation(t *testing.T) {
 		want          map[string][]string
 	}{
 		{
-			name:    "the interface adds one step",
+			name:    "reached through the type",
 			changed: "iface/impl.go",
-			depth:   2,
+			depth:   3,
 			want:    map[string][]string{"iface": {"*"}},
+		},
+		{
+			name:    "a mock does not count",
+			changed: "portimpl/save.go",
+			depth:   10,
+			want:    map[string][]string{"service": {"TestHandle"}}, // Not mocked.TestMocked.
 		},
 		{
 			name:    "promoted method called from another package",
@@ -218,23 +240,41 @@ func TestDetermineTests_InterfaceImplementation(t *testing.T) {
 	}
 }
 
+// An unexported method can only be called without a visible usage through an interface of its own package.
+func TestDetermineTests_UnexportedMethod(t *testing.T) {
+	tests := []struct {
+		name, changed string
+		want          map[string][]string
+	}{
+		{"no interface has it", "hidden/plain.go", map[string][]string{}},
+		{"an interface has it", "hidden/iface.go", map[string][]string{"hidden": {"TestIface", "TestType"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := selectTests(t, tt.changed, selectivetesting.WithPatterns("./hidden"), selectivetesting.WithDepth(10))
+			assertSelected(t, got, tt.want)
+		})
+	}
+}
+
 func TestDetermineTests_SuiteMethodSelectsRunner(t *testing.T) {
 	tests := []struct {
-		name, changed, chainTest string
+		name, changed string
+		chainTests    []string
 	}{
-		{"test method", "chain/leaf.go", "TestLeaf"},
-		{"setup method", "chain/other.go", "TestOther"},
+		{"test method", "chain/leaf.go", []string{"TestLeaf", "TestMid", "TestTop"}},
+		{"setup method", "chain/other.go", []string{"TestOther"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := selectTests(t, tt.changed, selectivetesting.WithPatterns("./chain", "./suite"))
-			assertSelected(t, got, map[string][]string{"chain": {tt.chainTest}, "suite": {"TestRunner"}})
+			assertSelected(t, got, map[string][]string{"chain": tt.chainTests, "suite": {"TestRunner"}})
 		})
 	}
 }
 
 func TestDetermineTests_GenericMethod(t *testing.T) {
-	got := selectTests(t, "generic/get.go", selectivetesting.WithPatterns("./generic"))
+	got := selectTests(t, "generic/get.go", selectivetesting.WithPatterns("./generic"), selectivetesting.WithDepth(1))
 	assertSelected(t, got, map[string][]string{"generic": {"TestGet"}})
 }
 
