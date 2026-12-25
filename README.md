@@ -116,6 +116,12 @@ Input files that no longer exist are treated as deleted, with a warning on stder
 
 The packages must compile. Otherwise the command fails, since tests could be missed.
 
+### Interfaces
+
+When a method changes, callers of the interfaces it implements are also reached, whichever implementation they really use. Going through an interface counts as one step of `-depth`, so a test that calls the method directly through an interface needs a depth of at least 2.
+
+This does not cover generic types or interfaces declared outside the loaded packages, such as `http.Handler`.
+
 ### JSON Output
 
 If you choose not to use `-gotestrun`, the application will output a JSON containing all the testing groups.

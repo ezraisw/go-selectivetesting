@@ -186,10 +186,35 @@ func TestDetermineTests_MiscUsages(t *testing.T) {
 }
 
 func TestDetermineTests_InterfaceImplementation(t *testing.T) {
-	t.Skip("known issue: calls through an interface are not linked to the implementing methods")
-
-	got := selectTests(t, "iface/impl.go", selectivetesting.WithDepth(10))
-	assertSelected(t, got, map[string][]string{"iface": {"*"}})
+	tests := []struct {
+		name, changed string
+		depth         int
+		want          map[string][]string
+	}{
+		{
+			name:    "the interface adds one step",
+			changed: "iface/impl.go",
+			depth:   2,
+			want:    map[string][]string{"iface": {"*"}},
+		},
+		{
+			name:    "promoted method called from another package",
+			changed: "portimpl/save.go",
+			depth:   3,
+			want:    map[string][]string{"service": {"TestHandle"}},
+		},
+		{
+			name:    "same method name but different signature",
+			changed: "portimpl/decoy.go",
+			depth:   10,
+			want:    map[string][]string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertSelected(t, selectTests(t, tt.changed, selectivetesting.WithDepth(tt.depth)), tt.want)
+		})
+	}
 }
 
 func TestDetermineTests_SuiteMethodSelectsRunner(t *testing.T) {

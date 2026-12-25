@@ -153,6 +153,8 @@ func (fa *FileAnalyzer) Load() error {
 		fa.analyzeImplicits(pkg)
 	}
 
+	fa.analyzeInterfaces(pkgs)
+
 	return nil
 }
 
