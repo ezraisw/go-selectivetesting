@@ -23,41 +23,48 @@ func importsStartupCode(spec *ast.ImportSpec) bool {
 	return err == nil && path != "embed" && path != "unsafe"
 }
 
-// embedPatterns returns the patterns of the go:embed directives in a comment.
-func embedPatterns(comment *ast.CommentGroup) []string {
-	if comment == nil {
-		return nil
-	}
-	var patterns []string
-	for _, line := range comment.List {
-		rest, ok := strings.CutPrefix(line.Text, "//go:embed ")
-		if !ok {
-			continue
-		}
-		for rest = strings.TrimSpace(rest); rest != ""; rest = strings.TrimSpace(rest) {
-			// A pattern with spaces is quoted like a Go string.
-			if quoted, err := strconv.QuotedPrefix(rest); err == nil {
-				pattern, err := strconv.Unquote(quoted)
-				if err == nil {
-					patterns = append(patterns, pattern)
-				}
-				rest = rest[len(quoted):]
+// addEmbeds gives the patterns of the go:embed directives in a file to its variables, which have to be in source order.
+// Like the compiler, it takes the next variable after a directive. There can be other comments and blank lines between
+// them.
+func addEmbeds(file *ast.File, vars []span) {
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			patterns, ok := strings.CutPrefix(comment.Text, "//go:embed ")
+			if !ok {
 				continue
 			}
-			end := strings.IndexFunc(rest, unicode.IsSpace)
-			if end < 0 {
-				end = len(rest)
+			i := slices.IndexFunc(vars, func(v span) bool { return v.start > comment.Pos() })
+			if i >= 0 {
+				vars[i].decl.embeds = append(vars[i].decl.embeds, splitPatterns(patterns)...)
 			}
-			patterns = append(patterns, rest[:end])
-			rest = rest[end:]
 		}
+	}
+}
+
+// splitPatterns splits the patterns of a go:embed directive. One with spaces is quoted like a Go string.
+func splitPatterns(directive string) []string {
+	var patterns []string
+	for rest := strings.TrimSpace(directive); rest != ""; rest = strings.TrimSpace(rest) {
+		if quoted, err := strconv.QuotedPrefix(rest); err == nil {
+			if pattern, err := strconv.Unquote(quoted); err == nil {
+				patterns = append(patterns, pattern)
+			}
+			rest = rest[len(quoted):]
+			continue
+		}
+		end := strings.IndexFunc(rest, unicode.IsSpace)
+		if end < 0 {
+			end = len(rest)
+		}
+		patterns = append(patterns, rest[:end])
+		rest = rest[end:]
 	}
 	return patterns
 }
 
 // addDirectives adds the links that comments make outside of Go's own rules: go:linkname connects any two functions or
-// variables, and C code can call what is exported to it from anywhere.
-func (g *graph) addDirectives(pkg *packages.Package, file *ast.File, dir string) {
+// variables, and C code of any package can call what is exported to it.
+func (g *graph) addDirectives(pkg *packages.Package, file *ast.File) {
 	// The loader replaces files that use cgo with generated ones.
 	name := g.fset.File(file.Package).Name()
 	usesCgo := !slices.Contains(pkg.GoFiles, name)
@@ -65,19 +72,12 @@ func (g *graph) addDirectives(pkg *packages.Package, file *ast.File, dir string)
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			fields := strings.Fields(comment.Text)
-			place := func() string {
-				path := g.fset.Position(comment.Pos()).Filename
-				if rel, err := filepath.Rel(resolveFolder(dir), filepath.Join(resolveFolder(filepath.Dir(path)), filepath.Base(path))); err == nil {
-					path = filepath.ToSlash(rel)
-				}
-				return " in " + path
-			}
 			switch {
 			case strings.HasPrefix(comment.Text, "//go:debug "):
 				g.debug[name] = true
 			case len(fields) == 2 && fields[0] == "//export" && usesCgo:
 				for _, d := range g.topLevel(testedPackage(pkg), fields[1]) {
-					d.everything = "//export" + place()
+					d.unseen = true
 				}
 			case len(fields) == 3 && fields[0] == "//go:linkname":
 				// With only one name, it allows others to link to it. Those have a directive with both.
@@ -93,7 +93,7 @@ func (g *graph) addDirectives(pkg *packages.Package, file *ast.File, dir string)
 					}
 					if len(targets) == 0 && !d.onlyDeclared {
 						// It implements something outside of the graph, so it is unknown who calls it.
-						d.everything = "go:linkname" + place()
+						d.unseen = true
 					}
 				}
 			}
@@ -112,7 +112,7 @@ func (g *graph) addOutsideLinks(pkg *packages.Package) {
 				}
 				if fields := strings.Fields(comment.Text); len(fields) == 3 {
 					for _, target := range g.linkTargets(fields[2]) {
-						target.everything = "go:linkname in " + pkg.PkgPath
+						target.unseen = true
 					}
 				}
 			}

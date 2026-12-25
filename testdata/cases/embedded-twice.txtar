@@ -1,0 +1,40 @@
+Two variables embed the same file. The directive of the second one is apart from its declaration, which Go allows.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+import _ "embed"
+
+//go:embed a.txt
+var A string
+
+//go:embed a.txt
+
+// B is the same text.
+var B string
+
+func First() string  { return A }
+func Second() string { return B }
+-- p/a.txt --
+one
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestFirst(t *testing.T) {
+	if First() != "one\n" {
+		t.Fatal(First())
+	}
+}
+
+func TestSecond(t *testing.T) {
+	if Second() != "one\n" {
+		t.Fatal(Second())
+	}
+}
+-- @text/p/a.txt --
+two

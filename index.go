@@ -24,7 +24,8 @@ type fileIndex struct {
 	modules []*localModule                 // Every local module that is used, the one furthest down first.
 	goMods  map[string]bool                // The go.mod files of other local modules.
 
-	links func() []link
+	links     func() []link
+	unmatched sync.Map // The results of isUnmatchedPackage, by folder. Each one takes reading the folder.
 }
 
 // knownFile is a file that the loader reports for a package.
@@ -50,6 +51,9 @@ type localModule struct {
 
 // link is a symlink. git only lists the files it leads to if they change.
 type link struct{ target, path string }
+
+// maxBehindLinks is how many files are looked at to find symlinks behind other symlinks.
+const maxBehindLinks = 20_000
 
 func newFileIndex(l *loaded) *fileIndex {
 	x := &fileIndex{
@@ -84,7 +88,7 @@ func newFileIndex(l *loaded) *fileIndex {
 	module := func(dir string) *localModule {
 		return util.MapGetOrCreate(modules, dir, func() *localModule { return &localModule{dir: dir} })
 	}
-	if l.dir != "" {
+	if l.dir != "" { // Nothing is loaded yet.
 		x.dir = resolve(l.dir)
 		module(x.dir)
 	}
@@ -199,7 +203,8 @@ func absoluteFrom(dir, name string) string {
 	return filepath.Join(dir, name)
 }
 
-// findLinks returns the symlinks next to the packages, and below their testdata folders.
+// findLinks returns the symlinks next to the packages, and below their testdata folders. It also follows those that are
+// in the folders they lead to.
 func (x *fileIndex) findLinks() []link {
 	var links []link
 	check := func(path string, entry fs.DirEntry) {
@@ -209,6 +214,22 @@ func (x *fileIndex) findLinks() []link {
 		if target, err := filepath.EvalSymlinks(path); err == nil {
 			links = append(links, link{target, path})
 		}
+	}
+	// A link can lead anywhere, also to a large folder outside of the project. What is behind such a link is not worth
+	// searching for long: a file that is not found through it is still covered by all other rules.
+	left := maxBehindLinks
+	walk := func(folder string, limited bool) {
+		_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil {
+				check(path, entry)
+			}
+			if limited {
+				if left--; left < 0 {
+					return fs.SkipAll
+				}
+			}
+			return nil
+		})
 	}
 
 	folders := make(map[string]bool)
@@ -226,25 +247,59 @@ func (x *fileIndex) findLinks() []link {
 		for _, entry := range entries {
 			check(filepath.Join(folder, entry.Name()), entry)
 		}
-		_ = filepath.WalkDir(filepath.Join(folder, "testdata"), func(path string, entry fs.DirEntry, err error) error {
-			if err == nil {
-				check(path, entry)
-			}
-			return nil
-		})
+		walk(filepath.Join(folder, "testdata"), false)
+	}
+
+	// Each target once, so this ends even if links lead in a circle.
+	walked := make(map[string]bool)
+	for i := 0; i < len(links); i++ {
+		target, path := links[i].target, links[i].path
+		if walked[target] || x.holdsPackages(target) {
+			continue // The folders of packages were searched above.
+		}
+		walked[target] = true
+		first := len(links)
+		walk(target, true)
+		// Name what was found by the path that leads there.
+		for j := first; j < len(links); j++ {
+			links[j].path = filepath.Join(path, strings.TrimPrefix(links[j].path, target))
+		}
 	}
 	return links
 }
 
+// linkedPath is a path of a file through a symlink.
+type linkedPath struct {
+	path string
+
+	// Whether the link is made for this file. If it leads to a whole module, most files below it have nothing to do with it.
+	exact bool
+}
+
 // linksTo returns the other paths of a file, through symlinks.
-func (x *fileIndex) linksTo(file string) []string {
-	var paths []string
+func (x *fileIndex) linksTo(file string) []linkedPath {
+	var paths []linkedPath
 	for _, l := range x.links() {
 		if l.target == file || isBelow(file, l.target) {
-			paths = append(paths, filepath.Join(l.path, strings.TrimPrefix(file, l.target)))
+			paths = append(paths, linkedPath{filepath.Join(l.path, strings.TrimPrefix(file, l.target)), !x.holdsPackages(l.target)})
 		}
 	}
 	return paths
+}
+
+// holdsPackages reports whether a path is a folder with packages or a local module, directly or further down.
+func (x *fileIndex) holdsPackages(path string) bool {
+	for _, m := range x.modules {
+		if m.dir == path || isBelow(m.dir, path) {
+			return true
+		}
+	}
+	for folder := range x.folders {
+		if folder == path || isBelow(folder, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // moduleOf returns the local module that contains a file, or nil if it is in none of those that are used.
@@ -267,8 +322,12 @@ func (x *fileIndex) isUnmatchedPackage(folder string) bool {
 	if len(x.folders[folder]) > 0 {
 		return false
 	}
+	if known, ok := x.unmatched.Load(folder); ok {
+		return known.(bool)
+	}
 	// A folder whose Go files are all excluded, such as one with a generator, is no package.
 	_, err := build.ImportDir(folder, 0)
+	x.unmatched.Store(folder, err == nil)
 	return err == nil
 }
 

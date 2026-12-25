@@ -1,0 +1,46 @@
+A header of a package is deleted, so no rule knows it. The symlink to the folder of the module is the only difference
+between the two edits: the second one removes the symlink first.
+link: q/testdata/up ../..
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+/*
+#if __has_include("override.h")
+#include "override.h"
+#else
+#define VAL 2
+#endif
+*/
+import "C"
+
+func V() int { return int(C.VAL) }
+-- p/override.h --
+#define VAL 1
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestV(t *testing.T) {
+	if V() != 1 {
+		t.Fatal(V())
+	}
+}
+-- q/q.go --
+package q
+-- q/q_test.go --
+package q
+
+import "testing"
+
+func TestQ(t *testing.T) {}
+-- @withlink/p/override.h --
+DELETE
+-- @nolink/p/override.h --
+DELETE
+-- @nolink/q/testdata/up --
+DELETE

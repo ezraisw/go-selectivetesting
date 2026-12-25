@@ -11,6 +11,7 @@ This holds when `-depth` is not limited, for the operating system, architecture 
 - Anything outside the module's files: databases, network services, environment variables.
 - Tests that start another program, or read files outside their own package's `testdata/` without embedding them. `miscUsages` covers these by hand.
 - Tests that depend on source line numbers, or on another test having run first.
+- Assembly that calls a Go function of another package.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
 - What a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
@@ -136,17 +137,20 @@ Pass every changed file, not only Go files. All rules that know a file are added
 | Go file, also of a module in a workspace or a local `replace` | Those that use its declarations, directly or not |
 | Deleted Go file, or one excluded by build constraints | As if everything left in its package changed. For a `_test.go` file: all of its package |
 | Embedded with `go:embed` | Those that use the variable |
-| Assembly or C file, or any file of a vendored package | All that depend on its package |
+| Assembly or C file, or any file of a vendored package | All that depend on its package. For a C header: also all that depend on any package that uses cgo |
 | Below a `testdata/` folder | All of the package next to it. If that has no tests: all that depend on it. If there is no package: all below that folder |
 | `go.mod`, `go.sum`, `go.work`, `vendor/modules.txt`, and the `go.mod` of a local module | All |
+| Folder with packages or a module in it, which is how git lists a changed submodule | All, with a note on stderr |
 | None of these, in another local module | All that depend on that module |
 | None of these | **All**, with a note on stderr |
 
 If no rule knows a file, it is left out only if it can't matter:
 
 - It belongs to no module that is used.
-- It belongs to a package that the packages in `-patterns` don't depend on.
+- It belongs to a package that the packages in `-patterns` don't depend on. A file belongs to the closest package above it, so if the root of the module holds such a package, that can be many files.
 - It matches the ignore list: `*.md`, `LICENSE*`, `.gitignore`, `.editorconfig`, `.github/...`, and what you add with `-ignore`. A pattern without a slash matches the file name, one that ends in `/...` matches everything below that folder, and any other matches the path from the module folder.
+
+The module is the closest folder with a `go.mod`, starting at `-moduledir`. If there is none, as in the root of some workspaces, `-moduledir` itself takes its place, and `-basepkg` is needed.
 
 Input files that no longer exist are treated as deleted, with a warning on stderr.
 

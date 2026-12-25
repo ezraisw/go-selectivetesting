@@ -1,0 +1,55 @@
+A symlink below testdata leads to a folder that holds another symlink.
+link: p/testdata/a ../../shared
+link: shared/inner ../real
+link: q/testdata/up ../..
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- real/x.txt --
+one
+-- shared/y.txt --
+one
+-- p/p.go --
+package p
+-- p/p_test.go --
+package p
+
+import (
+	"os"
+	"testing"
+)
+
+func TestChain(t *testing.T) {
+	data, err := os.ReadFile("testdata/a/inner/x.txt")
+	if err != nil || string(data) != "one\n" {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestDirect(t *testing.T) {
+	data, err := os.ReadFile("testdata/a/y.txt")
+	if err != nil || string(data) != "one\n" {
+		t.Fatal(string(data), err)
+	}
+}
+-- q/q.go --
+package q
+-- q/q_test.go --
+package q
+
+import (
+	"os"
+	"testing"
+)
+
+func TestUp(t *testing.T) {
+	data, err := os.ReadFile("testdata/up/real/x.txt")
+	if err != nil || string(data) != "one\n" {
+		t.Fatal(string(data), err)
+	}
+}
+-- @chain/real/x.txt --
+two
+-- @direct/shared/y.txt --
+two

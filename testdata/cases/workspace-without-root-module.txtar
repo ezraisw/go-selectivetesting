@@ -1,0 +1,72 @@
+A workspace whose root folder has no go.mod. The tool runs in the root, like go test does.
+args: -basepkg=example.com -patterns=./a/...
+pkgs: ./a/...
+changed: work go.work
+-- go.work --
+go 1.26
+
+use (
+	./a
+	./lib1
+)
+-- a/go.mod --
+module example.com/a
+
+go 1.26
+-- a/a.go --
+package a
+
+import "example.com/lib"
+
+func A() int { return lib.V() }
+-- a/a_test.go --
+package a
+
+import (
+	"os"
+	"testing"
+)
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal(A())
+	}
+}
+
+func TestData(t *testing.T) {
+	data, err := os.ReadFile("testdata/in.txt")
+	if err != nil || string(data) != "one\n" {
+		t.Fatal(string(data), err)
+	}
+}
+-- a/testdata/in.txt --
+one
+-- lib1/go.mod --
+module example.com/lib
+
+go 1.26
+-- lib1/lib.go --
+package lib
+
+func V() int { return 1 }
+-- lib2/go.mod --
+module example.com/lib
+
+go 1.26
+-- lib2/lib.go --
+package lib
+
+func V() int { return 2 }
+-- @work/go.work --
+go 1.26
+
+use (
+	./a
+	./lib2
+)
+-- @data/a/testdata/in.txt --
+two
+-- @lib/lib1/lib.go --
+package lib
+
+func V() int { return 2 }

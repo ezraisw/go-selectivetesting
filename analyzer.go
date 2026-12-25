@@ -112,8 +112,8 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 		notablePkgs.Add(d.pkg)
 	}
 
-	tests, everything := fa.search(im)
-	fa.setNotes(im.notes, everything)
+	tests := fa.follow(im)
+	fa.setNotes(im.notes, im.everything)
 	for id := range tests {
 		testedPkg := util.MapGetOrCreate(testedPkgs, id.pkg, func() *TestedPackage {
 			return &TestedPackage{

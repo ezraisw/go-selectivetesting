@@ -127,23 +127,24 @@ func TestDetermineTests_LinknamePush(t *testing.T) {
 		"vendor/example.com/ext/ext.go":  "package ext\n\nimport _ \"unsafe\"\n\n//go:linkname pulled example.com/m/pulled.pulled\nfunc pulled()\n\nfunc Call() { pulled() }\n",
 		"vendor/example.com/ext/empty.s": "// This file lets the package declare functions without a body.\n",
 		"pulled/pulled.go":               "package pulled\n\nfunc pulled() {}\n\nfunc other() {}\n",
-		"other/o.go":                     "package other\n\nimport \"example.com/ext\"\n\nfunc O() { ext.Call() }\n",
-		"other/o_test.go":                "package other" + emptyTest,
+		"other/o.go": "package other\n\nimport (\n\t\"example.com/ext\"\n\t_ \"example.com/m/hook\"\n\t_ \"example.com/m/pulled\"\n)\n\n" +
+			"func O() { ext.Call() }\n",
+		"other/o_test.go": "package other" + emptyTest,
 	})
 	fa := loadModule(t, dir)
-	all := []string{tempPkg + "/api.TestUse", tempPkg + "/other.TestIt"}
 	for file, want := range map[string][]string{
-		"impl/value.go":    {tempPkg + "/api.TestUse"},
-		"hook/hook.go":     all,
-		"open/open.go":     {},
-		"pulled/pulled.go": all,
+		"impl/value.go": {tempPkg + "/api.TestUse"},
+		"open/open.go":  {},
+		// It is unknown who calls these, but only a program that contains their package can.
+		"hook/hook.go":     {tempPkg + "/other.TestIt"},
+		"pulled/pulled.go": {tempPkg + "/other.TestIt"},
 	} {
 		selected := selectPaths(fa, filepath.Join(dir, filepath.FromSlash(file)))
 		assertEqual(t, "tests selected for "+file, sortedIDs(selected), want)
 	}
 }
 
-// C code can call a function that is exported to it from anywhere.
+// C code of any package can call a function that is exported to it.
 func TestDetermineTests_ExportedToC(t *testing.T) {
 	t.Parallel()
 	if !runsHere(t, "native/c/") {
@@ -165,12 +166,14 @@ func Call() int { return int(C.callGo()) }
 `,
 		"c/value.go":      "package c\n\nfunc value() int { return 1 }\n",
 		"c/c_test.go":     "package c\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n",
+		"user/u.go":       "package user\n\nimport _ \"example.com/m/c\"\n",
+		"user/u_test.go":  "package user" + emptyTest,
 		"other/o.go":      "package other\n\n// The comment below is not in a cgo file.\n//\n//export notExported\nfunc notExported() {}\n",
 		"other/o_test.go": "package other" + emptyTest,
 	})
 	fa := loadModule(t, dir)
 	for file, want := range map[string][]string{
-		"c/value.go": {tempPkg + "/c.TestCall", tempPkg + "/other.TestIt"},
+		"c/value.go": {tempPkg + "/c.TestCall", tempPkg + "/user.TestIt"}, // Only programs that contain package c.
 		"other/o.go": {},
 	} {
 		selected := selectPaths(fa, filepath.Join(dir, filepath.FromSlash(file)))

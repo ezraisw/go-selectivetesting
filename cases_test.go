@@ -1,11 +1,13 @@
 package selectivetesting
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/tools/txtar"
 )
@@ -22,13 +24,15 @@ var changeCases = map[string]map[string][]string{
 		"line":     {"m/c.TestParsed", "m/u.TestP"}, // Below a //line comment.
 		"preamble": {"m/c.TestAdd", "m/c.TestNum", "m/c.TestParsed", "m/u.TestP", "m/u.TestU"},
 	},
-	"changed-parent-folder":            {"parent": {"app/a.TestA"}},
-	"changed-submodule-outside":        {"submodule": {"app/a.TestA"}},
-	"embed-directive-after-blank-line": {"blankline": {"m/p.TestHelp"}},
-	"embed-in-replaced-module":         {"inside": {"app/a.TestIn"}, "outside": {"app/a.TestOut"}},
-	"embed-in-workspace":               {"sql": {"app/a.TestSchema"}},
-	"go-debug-directive":               {"debug": {"m/p.TestPanicNil"}},
-	"header-of-other-package":          {"header": {"m/user.TestValue"}},
+	"changed-folder-in-unmatched-package": {"sub": {"m/gen/api.TestV"}},
+	"changed-parent-folder":               {"parent": {"app/a.TestA"}},
+	"changed-submodule-outside":           {"submodule": {"app/a.TestA"}},
+	"embed-directive-after-blank-line":    {"blankline": {"m/p.TestHelp"}},
+	"embed-in-replaced-module":            {"inside": {"app/a.TestIn"}, "outside": {"app/a.TestOut"}},
+	"embed-in-workspace":                  {"sql": {"app/a.TestSchema"}},
+	"embedded-twice":                      {"text": {"m/p.TestFirst", "m/p.TestSecond"}},
+	"go-debug-directive":                  {"debug": {"m/p.TestPanicNil"}},
+	"header-of-other-package":             {"header": {"m/user.TestValue"}},
 	"initializers": {
 		"unhashable": {"m/t.TestGet", "m/t.TestNothing", "m/t.TestTotal", "m/v.TestV"},
 		"area":       {"m/t.TestTotal"},
@@ -41,8 +45,16 @@ var changeCases = map[string]map[string][]string{
 		"stringer": {"m/use.TestConvert"}, "hidden": {"m/use.TestReveal"},
 	},
 	"linkname-in-other-file": {"directive": {"m/b.TestPull"}},
-	"method-in-test-file":    {"exporttest": {"m/store.TestN"}},
-	"pattern-all":            {"r": {"m/r.TestR"}},
+	"linkname-kinds": {
+		"targets": {"m/b.TestDeep", "m/b.TestHidden", "m/b.TestLevel", "m/c.TestProvided"},
+		"impl":    {"m/b.TestDeep", "m/b.TestHidden", "m/b.TestLevel", "m/c.TestProvided"},
+	},
+	"method-in-test-file": {"exporttest": {"m/store.TestN"}},
+	"nested-modules": {
+		"embed": {"m/p.TestV"}, "fixture": {"m/p.TestFixture", "m/p.TestV"},
+		"libgomod": {"m/p.TestFixture", "m/p.TestV"}, "unused": {},
+	},
+	"pattern-all": {"r": {"m/r.TestR"}},
 	"patterns-of-one-service": {
 		"testdata": {}, "embedded": {}, "gofile": {}, // They belong to another service.
 	},
@@ -50,7 +62,6 @@ var changeCases = map[string]map[string][]string{
 		"code": {"app/tools/gen.TestGen"}, "test": {"app/tools/gen.TestGen"}, "app": {"app/a.TestA"},
 	},
 	"patterns-of-two-modules-swapped": {"app": {"app/a.TestA"}},
-	"several-reasons":                 {"both": {"m/a.TestA"}},
 	"shared-testdata": {
 		"spec":    {"m/app.TestData", "m/app.TestSuite"},
 		"fixture": {"m/app.TestData", "m/app.TestSuite"}, // The package next to testdata has no tests of its own.
@@ -62,10 +73,20 @@ var changeCases = map[string]map[string][]string{
 		// Known exceptions, see "What to Expect" in the README: the new code doesn't show what is gone.
 		"stopsrunning": {}, "deletedinit": {},
 	},
+	"symlink-chain": {
+		"chain":  {"m/p.TestChain", "m/p.TestDirect", "m/q.TestUp"},
+		"direct": {"m/p.TestChain", "m/p.TestDirect", "m/q.TestUp"},
+	},
+	"symlink-to-module-folder": {
+		"withlink": {"m/p.TestV", "m/q.TestQ"}, "nolink": {"m/p.TestV", "m/q.TestQ"}, // No rule knows the header.
+	},
 	"symlink-to-root-testdata": {"data": {"m.TestRoot", "m/p.TestData"}},
 	"symlink-to-testdata":      {"data": {"m/p.TestData"}},
 	"test-file-deleted-or-excluded": {
 		"deleted": {"m/base.TestNew"}, "tagged": {"m/base.TestNew", "m/base.TestOld"},
+	},
+	"test-file-limits": { // Not q.TestQ, which is in another test binary.
+		"method": {"m/p.TestHookThroughQ", "m/p.TestThroughQ"}, "hook": {"m/p.TestHookThroughQ", "m/p.TestThroughQ"},
 	},
 	"types-and-reflection": {
 		"reset":  {"m/hold.TestJSON", "m/hold.TestMade", "m/hold.TestTree"},
@@ -76,13 +97,18 @@ var changeCases = map[string]map[string][]string{
 		"md": {"m/p.TestDep", "m/p.TestHelp"}, "txt": {"m/p.TestDep", "m/p.TestHelp"}, "go": {"m/p.TestDep", "m/p.TestHelp"},
 	},
 	"workspace-go-mod": {"bump": {"app/a.TestA"}},
+	"workspace-without-root-module": {
+		"work": {"a.TestA", "a.TestData"}, "data": {"a.TestA", "a.TestData"}, "lib": {"a.TestA"},
+	},
 }
 
 // changeCase is a module from testdata/cases with one of its edits applied.
 type changeCase struct {
 	dir     string
+	basePkg string // The module in dir, unless the case says otherwise.
 	options []Option
 	changed []string
+	usesCgo bool
 }
 
 func applyCase(t *testing.T, name, edit string) changeCase {
@@ -103,11 +129,17 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 		case "dir":
 			c.dir = filepath.Join(root, fields[0])
 		case "args":
-			patterns, ok := strings.CutPrefix(fields[0], "-patterns=")
-			if !ok {
-				t.Fatalf("unknown argument %s", fields[0])
+			for _, arg := range fields {
+				name, value, _ := strings.Cut(arg, "=")
+				switch name {
+				case "-patterns":
+					c.options = append(c.options, WithPatterns(strings.Split(value, ",")...))
+				case "-basepkg":
+					c.basePkg = value
+				default:
+					t.Fatalf("unknown argument %s", arg)
+				}
 			}
-			c.options = append(c.options, WithPatterns(strings.Split(patterns, ",")...))
 		case "link":
 			links[fields[0]] = fields[1]
 		case "changed":
@@ -137,6 +169,7 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 		if !strings.HasPrefix(file.Name, "@") {
 			write(file.Name, file.Data)
 		}
+		c.usesCgo = c.usesCgo || strings.Contains(string(file.Data), `import "C"`)
 	}
 	for link, target := range links {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, link)), 0o755); err != nil {
@@ -165,12 +198,14 @@ func applyCase(t *testing.T, name, edit string) changeCase {
 
 func (c changeCase) load(t *testing.T) *FileAnalyzer {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(c.dir, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
+	if c.basePkg == "" {
+		data, err := os.ReadFile(filepath.Join(c.dir, "go.mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.basePkg = strings.Fields(string(data))[1]
 	}
-	module := strings.Fields(string(data))[1]
-	fa := NewFileAnalyzer(module, c.changed, append([]Option{WithModuleDir(c.dir)}, c.options...)...)
+	fa := NewFileAnalyzer(c.basePkg, c.changed, append([]Option{WithModuleDir(c.dir)}, c.options...)...)
 	if err := fa.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -192,10 +227,10 @@ func TestCases(t *testing.T) {
 		for edit, want := range edits {
 			t.Run(name+"/"+edit, func(t *testing.T) {
 				t.Parallel()
-				if !hasCgo && (name == "cgo" || name == "header-of-other-package") {
+				c := applyCase(t, name, edit)
+				if c.usesCgo && !hasCgo {
 					t.Skip("cgo is not available")
 				}
-				c := applyCase(t, name, edit)
 				fa := c.load(t)
 
 				got := []string{}
@@ -209,14 +244,26 @@ func TestCases(t *testing.T) {
 	}
 }
 
-// The reasons to select everything don't depend on the order in which they are found.
-func TestNotes_SeveralReasons(t *testing.T) {
+// Finding out whether a folder holds a package that matches no pattern reads the folder, so it must not happen for each
+// file again.
+func TestClassify_ManyUnknownFiles(t *testing.T) {
 	t.Parallel()
-	c := applyCase(t, "several-reasons", "both")
-	fa := c.load(t)
-	fa.DetermineTests()
-	assertEqual(t, "notes", fa.Notes(), []string{
-		"everything selected: go:linkname in a/a.go",
-		"everything selected: go:linkname in b/b.go",
-	})
+	files := map[string]string{"m.go": "package m\n", "m_test.go": "package m" + emptyTest}
+	for i := range 5000 {
+		files[fmt.Sprintf("assets/%d.txt", i)] = ""
+	}
+	dir := writeModule(t, files)
+	fa := loadModule(t, dir)
+
+	var changed []string
+	for i := range 3000 {
+		changed = append(changed, filepath.Join(dir, "assets", fmt.Sprintf("%d.txt", i)))
+	}
+	start := time.Now()
+	if im := fa.classify(changed); len(im.everything) != len(changed) {
+		t.Errorf("%d reasons to select everything, want %d", len(im.everything), len(changed))
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("classifying %d files took %v, want less than a second", len(changed), elapsed)
+	}
 }

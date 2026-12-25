@@ -16,13 +16,14 @@ type impact struct {
 
 // follow returns the tests that im affects.
 func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
-	tests, _ := fa.search(im)
-	return tests
-}
+	tests := make(map[testID]struct{})
+	if len(im.everything) > 0 {
+		for pkg := range fa.testNames {
+			fa.addPackageTests(tests, pkg)
+		}
+		return tests
+	}
 
-// search returns the tests that im affects. If these are all tests because it can't tell which ones, it also returns the
-// reasons.
-func (fa *FileAnalyzer) search(im impact) (tests map[testID]struct{}, everything []string) {
 	// Code in a test file is only part of the test binary of its own package. What is found through it can only affect
 	// the tests of that package, which is only then. It is "" for everything else.
 	type place struct {
@@ -53,30 +54,25 @@ func (fa *FileAnalyzer) search(im impact) (tests map[testID]struct{}, everything
 		add(place{d, ""}, 0)
 	}
 
-	tests = make(map[testID]struct{})
 	for _, pkg := range im.packages {
 		fa.addPackageTests(tests, pkg)
 	}
 	for _, pkg := range im.dependents {
 		fa.addDependentTests(tests, pkg)
 	}
-	everything = append(everything, im.everything...)
-	started := make(map[string]bool) // The packages whose startup code is affected.
+	added := make(map[string]bool) // The packages whose dependents are in tests.
 	for i := 0; i < len(queue); i++ {
 		d, only, depth := queue[i].decl, queue[i].only, queue[i].depth
 		if d.test {
 			tests[testID{d.pkg, d.name}] = struct{}{}
 		}
-		switch {
-		case only != "":
-			if d.testMain || d.startup || d.everything != "" {
+		if d.testMain || d.startup || d.unseen {
+			if only != "" {
 				fa.addPackageTests(tests, only)
+			} else if !added[d.pkg] {
+				added[d.pkg] = true
+				fa.addDependentTests(tests, d.pkg)
 			}
-		case d.everything != "":
-			everything = append(everything, d.everything)
-		case d.startup && !started[d.pkg]:
-			started[d.pkg] = true
-			fa.addDependentTests(tests, d.pkg)
 		}
 
 		if fa.depth > 0 && depth >= fa.depth {
@@ -86,13 +82,7 @@ func (fa *FileAnalyzer) search(im impact) (tests map[testID]struct{}, everything
 			add(place{user, only}, depth+1)
 		}
 	}
-
-	if len(everything) > 0 {
-		for pkg := range fa.testNames {
-			fa.addPackageTests(tests, pkg)
-		}
-	}
-	return tests, everything
+	return tests
 }
 
 func (fa *FileAnalyzer) addPackageTests(tests map[testID]struct{}, pkg string) {

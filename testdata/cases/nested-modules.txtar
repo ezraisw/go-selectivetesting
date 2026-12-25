@@ -1,0 +1,85 @@
+Nested modules: one that a replace uses, one that nothing uses, and testdata that holds a module.
+-- go.mod --
+module example.com/m
+
+go 1.26
+
+require example.com/lib v0.0.0
+
+replace example.com/lib => ./lib
+-- p/p.go --
+package p
+
+import "example.com/lib"
+
+func V() int { return lib.V() }
+-- p/p_test.go --
+package p
+
+import (
+	"os"
+	"testing"
+)
+
+func TestV(t *testing.T) {
+	if V() != 1 {
+		t.Fatal(V())
+	}
+}
+
+func TestFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/proj/go.mod")
+	if err != nil || string(data) != "module fixture\n" {
+		t.Fatal(string(data), err)
+	}
+}
+-- p/testdata/proj/go.mod --
+module fixture
+-- lib/go.mod --
+module example.com/lib
+
+go 1.26
+-- lib/lib.go --
+package lib
+
+import (
+	_ "embed"
+	"strings"
+)
+
+//go:embed data/v.txt
+var text string
+
+func V() int { return len(strings.TrimSpace(text)) }
+-- lib/data/v.txt --
+a
+-- lib/lib_test.go --
+package lib
+
+import "testing"
+
+func TestLib(t *testing.T) {
+	if V() != 1 {
+		t.Fatal(V())
+	}
+}
+-- lib/testdata/in.txt --
+one
+-- unused/go.mod --
+module example.com/unused
+
+go 1.26
+-- unused/u.go --
+package unused
+-- @embed/lib/data/v.txt --
+ab
+-- @fixture/p/testdata/proj/go.mod --
+module other
+-- @libgomod/lib/go.mod --
+module example.com/lib
+
+go 1.25
+-- @unused/unused/u.go --
+package unused
+
+func New() {}

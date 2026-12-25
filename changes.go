@@ -31,11 +31,12 @@ func (fa *FileAnalyzer) classify(paths []string) impact {
 
 		// Each rule has to run, so these can't be combined with ||.
 		known := fa.addMiscUsages(&im, abs, file)
-		for _, name := range append([]string{file}, fa.index.linksTo(file)...) {
-			known = fa.addPackageFile(&im, name) || known
-			known = fa.addEmbeddedFile(&im, name) || known
-			known = fa.addTestData(&im, name) || known
-			known = fa.addModuleFile(&im, name) || known
+		for _, name := range append([]linkedPath{{file, true}}, fa.index.linksTo(file)...) {
+			found := fa.addPackageFile(&im, name.path)
+			found = fa.addEmbeddedFile(&im, name.path) || found
+			found = fa.addTestData(&im, name.path) || found
+			found = fa.addModuleFile(&im, name.path) || found
+			known = known || found && name.exact
 		}
 		if !known {
 			fa.addUnknownFile(&im, file)
@@ -281,8 +282,8 @@ func (fa *FileAnalyzer) addUnknownFile(im *impact, file string) {
 			`If it affects some, use "miscUsages".`)
 	}
 
-	// git lists a changed submodule as a folder, which can contain a module.
-	if slices.ContainsFunc(fa.index.modules, func(m *localModule) bool { return m.dir == file || isBelow(m.dir, file) }) {
+	// git lists a changed submodule as a folder, which can contain packages or a whole module.
+	if fa.index.holdsPackages(file) {
 		everything()
 		return
 	}

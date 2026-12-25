@@ -1,0 +1,127 @@
+go:linkname to a variable, to a method, and to a function that the other side provides.
+testargs: -ldflags=-checklinkname=0
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- a/a.go --
+package a
+
+import _ "unsafe"
+
+var level = 1
+
+type T struct{}
+
+func (T) hidden() int { return 1 }
+
+func (*T) deep() int { return 1 }
+
+// Provided by package b.
+func provided() int
+
+func Provided() int { return provided() }
+-- a/empty.s --
+-- b/b.go --
+package b
+
+import (
+	_ "unsafe"
+
+	"example.com/m/a"
+)
+
+//go:linkname level example.com/m/a.level
+var level int
+
+//go:linkname hidden example.com/m/a.T.hidden
+func hidden(a.T) int
+
+//go:linkname deep example.com/m/a.(*T).deep
+func deep(*a.T) int
+
+//go:linkname impl example.com/m/a.provided
+func impl() int { return 1 }
+
+func Level() int  { return level }
+func Hidden() int { return hidden(a.T{}) }
+func Deep() int   { return deep(&a.T{}) }
+-- b/empty.s --
+-- b/b_test.go --
+package b
+
+import "testing"
+
+func TestLevel(t *testing.T) {
+	if Level() != 1 {
+		t.Fatal(Level())
+	}
+}
+
+func TestHidden(t *testing.T) {
+	if Hidden() != 1 {
+		t.Fatal(Hidden())
+	}
+}
+
+func TestDeep(t *testing.T) {
+	if Deep() != 1 {
+		t.Fatal(Deep())
+	}
+}
+-- c/c_test.go --
+package c
+
+import (
+	"testing"
+
+	"example.com/m/a"
+	_ "example.com/m/b"
+)
+
+func TestProvided(t *testing.T) {
+	if a.Provided() != 1 {
+		t.Fatal(a.Provided())
+	}
+}
+-- @targets/a/a.go --
+package a
+
+import _ "unsafe"
+
+var level = 2
+
+type T struct{}
+
+func (T) hidden() int { return 2 }
+
+func (*T) deep() int { return 2 }
+
+// Provided by package b.
+func provided() int
+
+func Provided() int { return provided() }
+-- @impl/b/b.go --
+package b
+
+import (
+	_ "unsafe"
+
+	"example.com/m/a"
+)
+
+//go:linkname level example.com/m/a.level
+var level int
+
+//go:linkname hidden example.com/m/a.T.hidden
+func hidden(a.T) int
+
+//go:linkname deep example.com/m/a.(*T).deep
+func deep(*a.T) int
+
+//go:linkname impl example.com/m/a.provided
+func impl() int { return 2 }
+
+func Level() int  { return level }
+func Hidden() int { return hidden(a.T{}) }
+func Deep() int   { return deep(&a.T{}) }

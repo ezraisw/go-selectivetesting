@@ -76,19 +76,19 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 	return l, nil
 }
 
-// moduleFolder returns the folder of the module that contains a folder: the closest one with a go.mod, or "" if there is
-// none.
+// moduleFolder returns the folder of the module that contains a folder: the closest one with a go.mod. If there is none,
+// it is the folder itself, which can be the root of a workspace, for example.
 func moduleFolder(folder string) string {
 	abs, err := filepath.Abs(folder)
 	if err != nil {
-		return ""
+		return folder
 	}
 	for current := abs; ; current = filepath.Dir(current) {
 		if exists(filepath.Join(current, "go.mod")) {
 			return current
 		}
 		if current == filepath.Dir(current) {
-			return ""
+			return abs
 		}
 	}
 }

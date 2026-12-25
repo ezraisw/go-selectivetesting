@@ -1,0 +1,31 @@
+git lists a changed submodule as a folder. Here the folder holds packages of the module, and the folder above it holds a
+package that matches no pattern.
+args: -patterns=./gen/...
+pkgs: ./gen/...
+changed: sub gen
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- main.go --
+package main
+
+func main() {}
+-- gen/api/api.go --
+package api
+
+func V() int { return 1 }
+-- gen/api/api_test.go --
+package api
+
+import "testing"
+
+func TestV(t *testing.T) {
+	if V() != 1 {
+		t.Fatal(V())
+	}
+}
+-- @sub/gen/api/api.go --
+package api
+
+func V() int { return 2 }

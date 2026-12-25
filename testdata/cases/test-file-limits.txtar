@@ -1,0 +1,83 @@
+Code in test files, and what it reaches in other packages of the same test binary.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+type T struct{}
+
+var Hook = func() int { return 1 }
+-- p/export_test.go --
+package p
+
+func (T) Extra() int { return 1 }
+
+func init() { Hook = func() int { return extra() } }
+
+func extra() int { return 1 }
+-- p/p_test.go --
+package p_test
+
+import (
+	"testing"
+
+	"example.com/m/p"
+	"example.com/m/q"
+)
+
+func TestThroughQ(t *testing.T) {
+	if q.Extra(p.T{}) != 1 {
+		t.Fatal(q.Extra(p.T{}))
+	}
+}
+
+func TestHookThroughQ(t *testing.T) {
+	if q.Hooked() != 1 {
+		t.Fatal(q.Hooked())
+	}
+}
+-- q/q.go --
+package q
+
+import "example.com/m/p"
+
+func Extra(v any) int {
+	if x, ok := v.(interface{ Extra() int }); ok {
+		return x.Extra()
+	}
+	return 0
+}
+
+func Hooked() int { return p.Hook() }
+-- q/q_test.go --
+package q
+
+import (
+	"testing"
+
+	"example.com/m/p"
+)
+
+func TestQ(t *testing.T) {
+	if Extra(p.T{}) != 0 || Hooked() != 1 {
+		t.Fatal(Extra(p.T{}), Hooked())
+	}
+}
+-- @method/p/export_test.go --
+package p
+
+func (T) Extra() int { return 2 }
+
+func init() { Hook = func() int { return extra() } }
+
+func extra() int { return 1 }
+-- @hook/p/export_test.go --
+package p
+
+func (T) Extra() int { return 1 }
+
+func init() { Hook = func() int { return extra() } }
+
+func extra() int { return 2 }

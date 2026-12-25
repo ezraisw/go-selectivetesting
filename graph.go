@@ -32,14 +32,12 @@ type decl struct {
 	test     bool     // Run by go test.
 	testMain bool
 	startup  bool     // Runs when a program that contains its package starts.
+	unseen   bool     // Called by code that is not in the graph, which any program that contains its package can have.
 	embeds   []string // The patterns of its go:embed directives.
 	usedBy   map[*decl]struct{}
 
 	// A function without a body or a variable without a value, which go:linkname or assembly can provide.
 	onlyDeclared bool
-
-	// Why every test can be affected if this declaration is, or "" if that is not so.
-	everything string
 }
 
 func (d *decl) addUser(user *decl) {
@@ -101,7 +99,7 @@ func newGraph(l *loaded) *graph {
 		g.addReceiverLinks(pkg, ifaceMethods[testedPackage(pkg)])
 		g.addAssemblyLinks(pkg)
 		for _, file := range pkg.Syntax {
-			g.addDirectives(pkg, file, l.dir)
+			g.addDirectives(pkg, file)
 		}
 	}
 	for _, pkgs := range l.byPath {
@@ -136,6 +134,7 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 		}
 	}
 
+	var vars []span
 	for _, d := range file.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
@@ -169,10 +168,7 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 					if d.Tok == token.VAR {
 						added.startup = canRunCode(pkg.TypesInfo, spec)
 						added.onlyDeclared = len(spec.Values) == 0
-						added.embeds = embedPatterns(spec.Doc)
-						if !d.Lparen.IsValid() {
-							added.embeds = embedPatterns(d.Doc)
-						}
+						vars = append(vars, span{spec.Pos(), spec.End(), added})
 					} else if len(spec.Values) > 0 {
 						repeated = added
 					} else if repeated != nil {
@@ -183,6 +179,7 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 			}
 		}
 	}
+	addEmbeds(file, vars)
 }
 
 func interfaceMethods(iface *ast.InterfaceType) []string {
