@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	selectivetesting "github.com/ezraisw/go-selectivetesting"
@@ -48,7 +49,7 @@ func selectTests(t *testing.T, changed string, options ...selectivetesting.Optio
 	for pkgPath, testedPkg := range testedPkgs {
 		names := testedPkg.Names.ToSlice()
 		sort.Strings(names)
-		got[pkgPath[len(demoPkg)+1:]] = names
+		got[strings.TrimPrefix(strings.TrimPrefix(pkgPath, demoPkg), "/")] = names
 	}
 	return got
 }
@@ -229,6 +230,29 @@ func TestDetermineTests_SuiteMethodSelectsRunner(t *testing.T) {
 			got := selectTests(t, tt.changed, selectivetesting.WithPatterns("./chain", "./suite"))
 			assertSelected(t, got, map[string][]string{"chain": {tt.chainTest}, "suite": {"TestRunner"}})
 		})
+	}
+}
+
+func TestDetermineTests_GenericMethod(t *testing.T) {
+	got := selectTests(t, "generic/get.go", selectivetesting.WithPatterns("./generic"))
+	assertSelected(t, got, map[string][]string{"generic": {"TestGet"}})
+}
+
+func TestDetermineTests_HelperInExternalTestsOfRootPackage(t *testing.T) {
+	got := selectTests(t, "demo.go", selectivetesting.WithPatterns("."), selectivetesting.WithDepth(2))
+	assertSelected(t, got, map[string][]string{"": {"TestThroughHelper"}})
+}
+
+func TestDetermineTests_TestMainSelectsWholePackage(t *testing.T) {
+	fa := loadDemo(t, "mainsetup/setup.go", selectivetesting.WithPatterns("./mainsetup"))
+	testedPkgs, count := fa.DetermineTests()
+
+	if count != 2 {
+		t.Errorf("unique test count = %d, want 2", count)
+	}
+	testedPkg := testedPkgs[demoPkg+"/mainsetup"]
+	if testedPkg == nil || !testedPkg.Names.Has("*") {
+		t.Errorf("selected %+v, want every test in mainsetup", testedPkg)
 	}
 }
 

@@ -326,8 +326,13 @@ func (fa *FileAnalyzer) addUsage(fset *token.FileSet, usagePos token.Pos, usedOb
 
 	// Prevent usages from outside the main package in question.
 	// Nil package indicate native objects.
-	if usedObj.Pkg() == nil || !util.IsSubPackage(fa.basePkg, usedObj.Pkg().Path()) {
+	if usedObj.Pkg() == nil || !util.IsSubPackage(fa.basePkg, strings.TrimSuffix(usedObj.Pkg().Path(), "_test")) {
 		return
+	}
+
+	// A method of an instantiated generic type is a different object than its definition.
+	if f, ok := usedObj.(*types.Func); ok {
+		usedObj = f.Origin()
 	}
 
 	usedDef := fa.getDefinition(usedObj)
@@ -466,8 +471,8 @@ func (fa *FileAnalyzer) testsRunBy(def *definition) []*types.Func {
 	if !ok || !strings.HasSuffix(def.fileName, "_test.go") {
 		return nil
 	}
-	if fa.testFuncs.Has(f) {
-		return []*types.Func{f}
+	if tests := fa.testsStartedBy(f); len(tests) > 0 {
+		return tests
 	}
 
 	recv := f.Type().(*types.Signature).Recv()
@@ -488,9 +493,11 @@ func (fa *FileAnalyzer) testsRunBy(def *definition) []*types.Func {
 		if userDef == nil || !strings.HasSuffix(userDef.fileName, "_test.go") {
 			return
 		}
-		if f, ok := userDef.obj.(*types.Func); ok && fa.testFuncs.Has(f) {
-			tests = append(tests, f)
-			return
+		if f, ok := userDef.obj.(*types.Func); ok {
+			if started := fa.testsStartedBy(f); len(started) > 0 {
+				tests = append(tests, started...)
+				return
+			}
 		}
 		for userObjName := range userDef.usedByObjNames {
 			visit(userObjName)
@@ -498,6 +505,26 @@ func (fa *FileAnalyzer) testsRunBy(def *definition) []*types.Func {
 	}
 	for _, typeName := range getUsedTypeNames(recv.Type()) {
 		visit(types.ObjectString(typeName, nil))
+	}
+	return tests
+}
+
+// testsStartedBy returns f itself if it is a test, or every test of its package if it is TestMain.
+func (fa *FileAnalyzer) testsStartedBy(f *types.Func) []*types.Func {
+	if fa.testFuncs.Has(f) {
+		return []*types.Func{f}
+	}
+	if f.Name() != "TestMain" || f.Type().(*types.Signature).Recv() != nil {
+		return nil
+	}
+
+	// TestMain also runs the tests of the external test package, and the other way around.
+	pkgPath := strings.TrimSuffix(f.Pkg().Path(), "_test")
+	var tests []*types.Func
+	for test := range fa.testFuncs {
+		if strings.TrimSuffix(test.Pkg().Path(), "_test") == pkgPath {
+			tests = append(tests, test)
+		}
 	}
 	return tests
 }

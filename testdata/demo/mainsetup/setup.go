@@ -1,0 +1,3 @@
+package mainsetup
+
+func Setup() {}
