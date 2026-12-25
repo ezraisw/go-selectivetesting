@@ -1,0 +1,44 @@
+A known exception. Go initializes packages in the order of their paths, but each one only after everything that it
+imports. So an import can change which of two packages comes first that have nothing to do with each other.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- reg/reg.go --
+package reg
+
+var Names string
+-- a/a.go --
+package a
+
+import "example.com/m/reg"
+
+func init() { reg.Names += "a" }
+-- b/b.go --
+package b
+
+import "example.com/m/reg"
+
+func init() { reg.Names += "b" }
+-- app/app_test.go --
+package app
+
+import (
+	"testing"
+
+	_ "example.com/m/a"
+	_ "example.com/m/b"
+	"example.com/m/reg"
+)
+
+func TestOrder(t *testing.T) {
+	if reg.Names != "ab" {
+		t.Fatal(reg.Names)
+	}
+}
+-- @import/a/new.go --
+package a
+
+import "strings"
+
+func Upper() string { return strings.ToUpper("a") }

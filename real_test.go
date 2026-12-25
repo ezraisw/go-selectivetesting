@@ -17,6 +17,9 @@ import (
 // has them as exceptions: the new code doesn't show what is gone.
 var missedByList = []string{"startup-code/deletedinit", "startup-code/stopsrunning"}
 
+// missedByComparing are the edits with tests that fail, but that aren't selected even if both versions are compared.
+var missedByComparing = []string{"init-order/import"}
+
 // TestCases_Real makes the edits in testdata/cases and testdata/compare for real. Every test that passes before an edit
 // and doesn't afterwards has to be selected.
 //
@@ -50,7 +53,7 @@ func TestCases_Real(t *testing.T) {
 					selected := shortIDs(fa.follow(fa.classify(files)))
 					return slices.DeleteFunc(slices.Clone(failing), func(test string) bool { return slices.Contains(selected, test) })
 				}
-				if tests := missed(c.changed); len(tests) > 0 {
+				if tests := missed(c.changed); len(tests) > 0 != slices.Contains(missedByComparing, edit) {
 					t.Errorf("comparing misses %v", tests)
 				}
 				if folder == "cases" {

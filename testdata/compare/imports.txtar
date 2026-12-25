@@ -1,0 +1,295 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/text.go --
+package p
+
+import "text/template"
+
+func Escape(s string) string { return template.HTMLEscapeString(s) }
+
+func Kind() string { return template.New("a").Name() }
+
+func Render() string {
+	var b builder
+	_ = template.Must(template.New("a").Parse(`{{.}}`)).Execute(&b, "<")
+	return string(b)
+}
+
+type builder []byte
+
+func (b *builder) Write(p []byte) (int, error) { *b = append(*b, p...); return len(p), nil }
+-- p/other.go --
+package p
+
+import "html/template"
+
+func Trusted(s string) template.HTML { return template.HTML(s) }
+-- p/upper.go --
+package p
+
+func Upper() string { return "A" }
+-- p/hash.go --
+package p
+
+import "crypto"
+
+func HasMD5() bool { return crypto.MD5.Available() }
+
+func HasSHA256() bool { return crypto.SHA256.Available() }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestRender(t *testing.T) {
+	if Render() != "<" {
+		t.Fatal(Render())
+	}
+}
+
+func TestUpper(t *testing.T) {
+	if Upper() != "A" {
+		t.Fatal(Upper())
+	}
+}
+
+func TestHashes(t *testing.T) {
+	if HasMD5() || !HasSHA256() {
+		t.Fatal(HasMD5(), HasSHA256())
+	}
+}
+-- web/web.go --
+package web
+
+import "crypto/tls"
+
+func Version() int { return tls.VersionTLS13 }
+-- web/web_test.go --
+package web
+
+import "testing"
+
+func TestVersion(t *testing.T) {
+	if Version() == 0 {
+		t.Fatal(Version())
+	}
+}
+
+func TestOther(t *testing.T) {}
+-- pic/pic.go --
+package pic
+
+import (
+	"bytes"
+	"image"
+)
+
+func Decode(data []byte) error {
+	_, _, err := image.DecodeConfig(bytes.NewReader(data))
+	return err
+}
+-- pic/formats.go --
+package pic
+
+import (
+	_ "image/gif"
+	_ "image/png"
+)
+-- pic/named.go --
+package pic
+
+import "image/gif"
+
+func Loops(g *gif.GIF) int { return g.LoopCount }
+-- pic/pic_test.go --
+package pic
+
+import "testing"
+
+const gifData = "GIF89a\x01\x00\x01\x00\x00\x00\x00"
+
+const pngData = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00:~\x9bU"
+
+func TestPNG(t *testing.T) {
+	if err := Decode([]byte(pngData)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGIF(t *testing.T) {
+	if err := Decode([]byte(gifData)); err != nil {
+		t.Fatal(err)
+	}
+}
+-- reg/reg.go --
+package reg
+
+var Names []string
+-- driver/driver.go --
+package driver
+
+import "example.com/m/reg"
+
+func init() { reg.Names = append(reg.Names, "driver") }
+
+func Name() string { return "driver" }
+-- app/app.go --
+package app
+
+import "example.com/m/reg"
+
+func Drivers() int { return len(reg.Names) }
+-- app/more.go --
+package app
+-- app/app_test.go --
+package app
+
+import "testing"
+
+func TestDrivers(t *testing.T) {
+	if Drivers() != 0 {
+		t.Fatal(Drivers())
+	}
+}
+
+func TestOther(t *testing.T) {}
+-- test/t.go --
+package test
+-- test/a_test.go --
+package test
+
+import "testing"
+
+func TestA(t *testing.T) {}
+-- test/user/u.go --
+package user
+
+import _ "example.com/m/test"
+-- test/user/u_test.go --
+package user
+
+import "testing"
+
+func TestU(t *testing.T) {}
+-- @replaced/p/text.go --
+package p
+
+import "html/template"
+
+func Escape(s string) string { return template.HTMLEscapeString(s) }
+
+func Kind() string { return template.New("a").Name() }
+
+func Render() string {
+	var b builder
+	_ = template.Must(template.New("a").Parse(`{{.}}`)).Execute(&b, "<")
+	return string(b)
+}
+
+type builder []byte
+
+func (b *builder) Write(p []byte) (int, error) { *b = append(*b, p...); return len(p), nil }
+-- @moved/p/text.go --
+package p
+
+import "text/template"
+
+func Escape(s string) string { return template.HTMLEscapeString(s) }
+
+func Kind() string { return template.New("a").Name() }
+
+type builder []byte
+
+func (b *builder) Write(p []byte) (int, error) { *b = append(*b, p...); return len(p), nil }
+-- @moved/p/other.go --
+package p
+
+import "html/template"
+
+func Trusted(s string) template.HTML { return template.HTML(s) }
+
+func Render() string {
+	var b builder
+	_ = template.Must(template.New("a").Parse(`{{.}}`)).Execute(&b, "<")
+	return string(b)
+}
+-- @strings/p/upper.go --
+package p
+
+import "strings"
+
+func Upper() string { return strings.ToUpper("a") }
+-- @sha256/p/upper.go --
+package p
+
+import (
+	"crypto/sha256"
+	"strings"
+)
+
+func Upper() string { return strings.ToUpper("a") }
+
+func Sum() [32]byte { return sha256.Sum256(nil) }
+-- @tls/p/upper.go --
+package p
+
+import "crypto/tls"
+
+func Upper() string { return "A" }
+
+func Version() int { return tls.VersionTLS13 }
+-- @http/web/web.go --
+package web
+
+import (
+	"crypto/tls"
+	"net/http"
+)
+
+func Version() int { return tls.VersionTLS13 }
+
+func OK() int { return http.StatusOK }
+-- @png/pic/formats.go --
+package pic
+
+import _ "image/gif"
+-- @gif/pic/formats.go --
+package pic
+
+import _ "image/png"
+-- @unloaded/web/web.go --
+package web
+
+func Version() int { return 772 }
+-- @local/app/more.go --
+package app
+
+import "example.com/m/driver"
+
+func Driver() string { return driver.Name() }
+-- @localagain/app/more.go --
+package app
+
+import "example.com/m/reg"
+
+func Names() []string { return reg.Names }
+-- @httptest/p/upper.go --
+package p
+
+import "net/http/httptest"
+
+func Upper() string { return "A" }
+
+var Server *httptest.Server
+-- @intest/test/a_test.go --
+package test
+
+import (
+	"testing"
+
+	"example.com/m/driver"
+)
+
+func TestA(t *testing.T) { driver.Name() }

@@ -140,8 +140,7 @@ func (fa *FileAnalyzer) readNew(file string) (*sourceFile, error) {
 
 // compareGroup adds what the differences between both versions affect.
 func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup, old *oldPackage) {
-	unsure := g.usesCgo() || g.isRenamed() ||
-		!slices.Equal(importedPaths(g.old), importedPaths(g.new)) ||
+	unsure := g.usesCgo() || g.isRenamed() || old.importsDiffer(g) ||
 		!slices.Equal(directives(g.old), directives(g.new))
 
 	variables, inits := g.startsInOtherOrder()
@@ -322,18 +321,6 @@ func (g *sourceGroup) isRenamed() bool {
 	return slices.ContainsFunc(g.old, func(file *sourceFile) bool {
 		return !slices.ContainsFunc(g.pkgs, func(pkg *packages.Package) bool { return pkg.Name == file.pkgName })
 	})
-}
-
-// importedPaths returns the import paths of some files, sorted.
-func importedPaths(files []*sourceFile) []string {
-	var paths []string
-	for _, file := range files {
-		for _, imported := range file.imports {
-			paths = append(paths, imported.path)
-		}
-	}
-	slices.Sort(paths)
-	return slices.Compact(paths)
 }
 
 // directives returns the directives of some files that belong to no declaration, sorted.

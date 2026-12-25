@@ -209,6 +209,16 @@ func (l *loaded) packageName(path string) string {
 	return ""
 }
 
+// plain returns the package with an import path as others import it, without its test files. It is nil if it is not loaded.
+func (l *loaded) plain(path string) *packages.Package {
+	for _, pkg := range l.byPath[path] {
+		if pkg.ForTest == "" {
+			return pkg
+		}
+	}
+	return nil
+}
+
 // dependents returns the tested packages whose test binary contains the package with the given import path, sorted.
 //
 // This follows packages, not import paths. By import path alone, a package that q only imports in its tests would seem

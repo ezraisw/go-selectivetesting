@@ -32,6 +32,19 @@ var compareCases = map[string]map[string][]string{
 		"test":         {"m/p.TestLong"},
 		"hidesbuiltin": {"m/p.TestLong"}, "newfile": {"m/p.TestLong"},
 	},
+	"imports": {
+		"replaced": {"m/p.TestRender"}, "moved": {"m/p.TestRender"},
+		"strings": {"m/p.TestUpper"}, "sha256": {"m/p.TestUpper"}, // sha256 is part of every test binary.
+		"tls":      {"m/p.TestHashes", "m/p.TestRender", "m/p.TestUpper"},
+		"httptest": {"m/p.TestHashes", "m/p.TestRender", "m/p.TestUpper"},
+		"http":     {}, // It brings in nothing that crypto/tls doesn't.
+		"png":      {"m/pic.TestGIF", "m/pic.TestPNG"},
+		"gif":      {}, // Another file still imports it.
+		"unloaded": {"m/web.TestOther", "m/web.TestVersion"},
+		"local":    {"m/app.TestDrivers", "m/app.TestOther"}, "localagain": {},
+		"intest": {"m/test.TestA"},
+	},
+	"init-order": {"import": {}}, // A known exception, see missedByComparing.
 	"methods": {
 		"marshal": {"m/p.TestMoney"}, "hiding": {"m/p.TestOuter"},
 		"alias": {"m/p.TestT"}, "withalias": {"m/p.TestT"}, "pointeralias": {"m/p.TestU"},

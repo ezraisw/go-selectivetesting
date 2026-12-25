@@ -4,8 +4,11 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -37,6 +40,89 @@ func (o *oldPackage) couldRunCode(d *sourceDecl) bool {
 		return d.isInitialized()
 	}
 	return slices.ContainsFunc(spec.Values, func(value ast.Expr) bool { return !o.isSafe(d.file, value) })
+}
+
+// registering are the packages of the standard library whose startup code changes what others do: it registers hashes,
+// image formats, HTTP handlers or flags, for example. All others only prepare themselves. testing is not among them,
+// because every test binary contains it.
+var registering = map[string]bool{
+	"crypto/md5": true, "crypto/sha1": true, "crypto/sha256": true, "crypto/sha3": true, "crypto/sha512": true,
+	"crypto/tls/fipsonly": true, "expvar": true, "image/gif": true, "image/jpeg": true, "image/png": true,
+	"net/http/httptest": true, "net/http/pprof": true, "plugin": true, "testing/quick": true, "time/tzdata": true,
+}
+
+// importsDiffer reports whether the startup code that the imports of a group bring in is not the same in both versions.
+func (o *oldPackage) importsDiffer(g *sourceGroup) bool {
+	// What the unchanged files import is part of both sides.
+	unchanged := make(map[string]bool)
+	if o.pkg != nil {
+		for _, file := range o.pkg.Syntax {
+			isTest := strings.HasSuffix(o.pkg.Fset.Position(file.Package).Filename, "_test.go")
+			if o.isChanged(file.Package) || isTest && !g.inTest {
+				continue
+			}
+			for _, spec := range file.Imports {
+				if path, err := strconv.Unquote(spec.Path.Value); err == nil {
+					unchanged[path] = true
+				}
+			}
+		}
+	}
+	imports := func(files []*sourceFile) (paths map[string]bool, blank map[string]bool) {
+		paths, blank = maps.Clone(unchanged), make(map[string]bool)
+		for _, file := range files {
+			for _, imported := range file.imports {
+				paths[imported.path] = true
+				blank[imported.path] = blank[imported.path] || imported.name == "_"
+			}
+		}
+		return paths, blank
+	}
+	differ := false
+	only := func(paths, blank, others map[string]bool) {
+		for path := range paths {
+			if others[path] || path == "embed" || path == "unsafe" {
+				continue
+			}
+			pkg := o.loaded.plain(path)
+			// A package that isn't loaded is one that nothing imports any more, or C code.
+			differ = differ || pkg == nil || pkg.Module != nil || slices.Contains(o.loaded.graph, pkg) || blank[path]
+		}
+	}
+	old, oldBlank := imports(g.old)
+	current, currentBlank := imports(g.new)
+	only(old, oldBlank, current)
+	only(current, currentBlank, old)
+	return differ || !maps.Equal(o.registered(old, g.inTest), o.registered(current, g.inTest))
+}
+
+// registered returns the registering packages that some imports bring in, other than those in every test binary.
+func (o *oldPackage) registered(paths map[string]bool, inTest bool) map[string]bool {
+	found, seen := make(map[string]bool), make(map[*packages.Package]bool)
+	var visit func(pkg *packages.Package)
+	visit = func(pkg *packages.Package) {
+		if pkg == nil || seen[pkg] {
+			return
+		}
+		seen[pkg] = true
+		if registering[pkg.PkgPath] {
+			found[pkg.PkgPath] = true
+		}
+		for _, imported := range pkg.Imports {
+			visit(imported)
+		}
+	}
+
+	visit(o.loaded.plain("testing/internal/testdeps")) // What the generated main package imports.
+	always := maps.Clone(found)
+	for path := range paths {
+		visit(o.loaded.plain(path))
+	}
+	maps.DeleteFunc(found, func(path string, _ bool) bool {
+		// These two only register a flag, which tests don't have to know about.
+		return always[path] || inTest && (path == "net/http/httptest" || path == "testing/quick")
+	})
+	return found
 }
 
 // oldType is a type of the old version: either an expression in a file, or a type that is still the same.
@@ -199,18 +285,18 @@ func (o *oldPackage) lookup(file *sourceFile, name string) (*sourceDecl, types.O
 		}
 	}
 	if o.pkg != nil {
-		if obj := o.pkg.Types.Scope().Lookup(name); obj != nil && !o.isNew(obj) {
+		// If the old version had it in a changed file, it would be among those declarations.
+		if obj := o.pkg.Types.Scope().Lookup(name); obj != nil && !o.isChanged(obj.Pos()) {
 			return nil, obj
 		}
 	}
 	return nil, types.Universe.Lookup(name) // nil if it is from a dot import, for example.
 }
 
-// isNew reports whether an object of the current package is declared in a changed file. If the old version had it as
-// well, it is among its declarations.
-func (o *oldPackage) isNew(obj types.Object) bool {
-	return o.changed[resolveFile(o.pkg.Fset.PositionFor(obj.Pos(), false).Filename)] ||
-		o.changed[resolveFile(o.pkg.Fset.Position(obj.Pos()).Filename)] // For the generated files of cgo.
+// isChanged reports whether a position in the current package is in a changed file.
+func (o *oldPackage) isChanged(pos token.Pos) bool {
+	return o.changed[resolveFile(o.pkg.Fset.PositionFor(pos, false).Filename)] ||
+		o.changed[resolveFile(o.pkg.Fset.Position(pos).Filename)] // For the generated files of cgo.
 }
 
 // lookupIn returns something in another package, or nil if it is unknown, also because that package changed too.
