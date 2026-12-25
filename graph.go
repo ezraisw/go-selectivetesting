@@ -33,6 +33,9 @@ type decl struct {
 	testMain bool
 	startup  bool // Runs when a program that contains its package starts.
 	usedBy   map[*decl]struct{}
+
+	// Why every test can be affected if this declaration is, or "" if that is not so.
+	everything string
 }
 
 func (d *decl) addUser(user *decl) {
@@ -86,6 +89,10 @@ func newGraph(l *loaded) *graph {
 	for _, pkg := range l.graph {
 		g.addLinks(pkg, inGraph)
 		g.addReceiverLinks(pkg, ifaceMethods[testedPackage(pkg)])
+		g.addAssemblyLinks(pkg)
+		for _, file := range pkg.Syntax {
+			g.addDirectives(pkg, file, l.dir)
+		}
 	}
 	return g
 }

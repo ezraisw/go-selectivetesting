@@ -42,6 +42,12 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 	started := make(map[string]bool) // The packages whose startup code is affected.
 	for i := 0; i < len(queue); i++ {
 		d, depth := queue[i].decl, queue[i].depth
+		if d.everything != "" {
+			for pkg := range fa.testNames {
+				fa.addPackageTests(tests, pkg)
+			}
+			return tests
+		}
 		if d.test {
 			tests[testID{d.pkg, d.name}] = struct{}{}
 		}

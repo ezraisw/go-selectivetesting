@@ -304,6 +304,21 @@ func TestDetermineTests_TestMainSelectsWholePackage(t *testing.T) {
 	}
 }
 
+// The linker can connect go:linkname with any package, so everything is selected.
+func TestDetermineTests_Linkname(t *testing.T) {
+	everything := map[string][]string{"chain": {"*"}, "linked/b": {"*"}}
+	for changed, want := range map[string]map[string][]string{
+		"linked/a/secret.go": everything,
+		"linked/a/hidden.go": everything,
+		"linked/a/plain.go":  {},
+	} {
+		t.Run(changed, func(t *testing.T) {
+			got := selectTests(t, changed, selectivetesting.WithPatterns("./linked/...", "./chain"))
+			assertSelected(t, got, want)
+		})
+	}
+}
+
 func TestLoad_ReportsCompileErrors(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/broken\n\ngo 1.21\n")

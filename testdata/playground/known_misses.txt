@@ -1,3 +1,2 @@
-native/asm/value.go:value -> example.com/shop/native/asm.TestEntry
 rates/rates.go -> example.com/shop/shipping.TestCost
 rates/rates.go -> example.com/shop/shipping.TestFree

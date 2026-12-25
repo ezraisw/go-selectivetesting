@@ -4,7 +4,12 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // importsStartupCode reports whether an import only exists to run the startup code of a package.
@@ -15,6 +20,84 @@ func importsStartupCode(spec *ast.ImportSpec) bool {
 	path, err := strconv.Unquote(spec.Path.Value)
 	// These two are imported for go:embed and go:linkname.
 	return err == nil && path != "embed" && path != "unsafe"
+}
+
+// addDirectives marks the declarations that code outside of Go's own rules can reach: go:linkname connects any two
+// functions or variables, and C code can call what is exported to it from anywhere.
+func (g *graph) addDirectives(pkg *packages.Package, file *ast.File, dir string) {
+	// The loader replaces files that use cgo with generated ones.
+	usesCgo := !slices.Contains(pkg.GoFiles, g.fset.File(file.Package).Name())
+
+	mark := func(name string, pos token.Pos, directive string) []*decl {
+		path := g.fset.Position(pos).Filename
+		if rel, err := filepath.Rel(dir, path); err == nil {
+			path = filepath.ToSlash(rel)
+		}
+		decls := g.named(testedPackage(pkg), name)
+		for _, d := range decls {
+			d.everything = directive + " in " + path
+		}
+		return decls
+	}
+
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			fields := strings.Fields(comment.Text)
+			switch {
+			case len(fields) == 2 && fields[0] == "//export" && usesCgo:
+				mark(fields[1], comment.Pos(), "//export")
+			case len(fields) >= 2 && fields[0] == "//go:linkname":
+				linked := mark(fields[1], comment.Pos(), "go:linkname")
+				if len(fields) == 2 {
+					continue // It only allows others to link to the declaration.
+				}
+				for _, target := range g.linkTargets(fields[2]) {
+					for _, d := range linked {
+						target.addUser(d)
+					}
+				}
+			}
+		}
+	}
+}
+
+// linkTargets returns the declarations that a go:linkname directive names, such as "example.com/a.name",
+// "example.com/a.T.method" or "example.com/a.(*T).method".
+func (g *graph) linkTargets(target string) []*decl {
+	// Dots in the last part of the import path can be escaped.
+	target = strings.ReplaceAll(target, "%2e", ".")
+	var decls []*decl
+	for pkg := range g.pkgs {
+		if name, ok := strings.CutPrefix(target, pkg+"."); ok {
+			name = strings.NewReplacer("(*", "", ")", "").Replace(name)
+			decls = append(decls, g.named(pkg, name)...)
+		}
+	}
+	return decls
+}
+
+// addAssemblyLinks makes the functions of pkg without a body use every declaration of the package. They are implemented
+// in assembly, which can call any of them.
+func (g *graph) addAssemblyLinks(pkg *packages.Package) {
+	hasAssembly := slices.ContainsFunc(pkg.OtherFiles, func(file string) bool {
+		return strings.EqualFold(filepath.Ext(file), ".s")
+	})
+	if !hasAssembly {
+		return
+	}
+	for _, file := range pkg.Syntax {
+		for _, d := range file.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body != nil {
+				continue
+			}
+			if implemented := g.declAt(fn.Pos()); implemented != nil {
+				for _, used := range g.pkgs[implemented.pkg] {
+					used.addUser(implemented)
+				}
+			}
+		}
+	}
 }
 
 // canRunCode reports whether the initializers of a variable declaration can run code or panic when a program starts.

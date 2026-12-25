@@ -108,6 +108,41 @@ func TestCanRunCode(t *testing.T) {
 	}
 }
 
+// C code can call a function that is exported to it from anywhere.
+func TestDetermineTests_ExportedToC(t *testing.T) {
+	t.Parallel()
+	if !runsHere(t, "native/c/") {
+		t.Skip("cgo is not available")
+	}
+	dir := writeModule(t, map[string]string{
+		"c/call.go": `package c
+
+/*
+extern int goValue(void);
+static inline int callGo(void) { return goValue(); }
+*/
+import "C"
+
+//export goValue
+func goValue() C.int { return C.int(value()) }
+
+func Call() int { return int(C.callGo()) }
+`,
+		"c/value.go":      "package c\n\nfunc value() int { return 1 }\n",
+		"c/c_test.go":     "package c\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n",
+		"other/o.go":      "package other\n\n// The comment below is not in a cgo file.\n//\n//export notExported\nfunc notExported() {}\n",
+		"other/o_test.go": "package other" + emptyTest,
+	})
+	fa := loadModule(t, dir)
+	for file, want := range map[string][]string{
+		"c/value.go": {tempPkg + "/c.TestCall", tempPkg + "/other.TestIt"},
+		"other/o.go": {},
+	} {
+		selected := selectPaths(fa, filepath.Join(dir, filepath.FromSlash(file)))
+		assertEqual(t, "tests selected for "+file, sortedIDs(selected), want)
+	}
+}
+
 func startupModule(t *testing.T) string {
 	t.Helper()
 	testOf := func(pkg, body string) string {
