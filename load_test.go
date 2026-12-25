@@ -1,0 +1,77 @@
+package selectivetesting
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestDependents(t *testing.T) {
+	t.Parallel()
+	l := loadPlayground(t).loaded
+	assertEqual(t, "dependents of pricing", l.dependents(playgroundPkg+"/pricing"),
+		[]string{playgroundPkg + "/httpapi", playgroundPkg + "/order", playgroundPkg + "/pricing"})
+	assertEqual(t, "dependents of shipping", l.dependents(playgroundPkg+"/shipping"), []string{playgroundPkg + "/shipping"})
+	assertEqual(t, "dependents of an unknown package", l.dependents("example.com/unknown"), []string{})
+
+	// The root package only uses money through the plugin, which is in another module.
+	if got := l.dependents(playgroundPkg + "/money"); !slices.Contains(got, playgroundPkg) {
+		t.Errorf("dependents of money = %q, want them to include %s", got, playgroundPkg)
+	}
+}
+
+const emptyTest = "\n\nimport \"testing\"\n\nfunc TestIt(t *testing.T) {}\n"
+
+// A test import doesn't affect the packages that import the tested package.
+func TestDependents_TestOnlyImport(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"p/p.go": "package p\n\nfunc P() {}\n", "p/p_test.go": "package p" + emptyTest,
+		"q/q.go": "package q\n\nfunc Q() {}\n", "q/q_test.go": "package q\n\nimport (\n\t\"testing\"\n\n\t\"example.com/m/p\"\n)\n\nfunc TestQ(t *testing.T) { p.P() }\n",
+		"r/r.go": "package r\n\nimport \"example.com/m/q\"\n\nfunc R() { q.Q() }\n", "r/r_test.go": "package r" + emptyTest,
+	})
+	l := loadModule(t, dir).loaded
+	assertEqual(t, "dependents of p", l.dependents(tempPkg+"/p"), []string{tempPkg + "/p", tempPkg + "/q"})
+	assertEqual(t, "dependents of q", l.dependents(tempPkg+"/q"), []string{tempPkg + "/q", tempPkg + "/r"})
+}
+
+// With only p as pattern, r is loaded just once: the variant that go test builds for the external tests of p.
+func TestLoad_OnlyRebuiltVariant(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"p/p.go":      "package p\n\nfunc P() int { return 1 }\n",
+		"p/p_test.go": "package p" + emptyTest,
+		"p/x_test.go": "package p_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/m/r\"\n)\n\nfunc TestExternal(t *testing.T) { r.R() }\n",
+		"r/r.go":      "package r\n\nimport \"example.com/m/p\"\n\nfunc R() int { return p.P() }\n",
+	})
+	fa := loadModule(t, dir, WithPatterns("./p"))
+	for _, file := range []string{"p/p.go", "r/r.go"} {
+		selected := selectPaths(fa, filepath.Join(dir, filepath.FromSlash(file)))
+		assertEqual(t, "tests selected for "+file, sortedIDs(selected), []string{tempPkg + "/p.TestExternal"})
+	}
+}
+
+// The import path alone doesn't tell whether a package belongs to the module.
+func TestLoad_ModuleBelowModule(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"go.mod":         "module example.com/m\n\ngo 1.22\n\nrequire example.com/m/sub v0.0.0\n\nreplace example.com/m/sub => ./sub\n",
+		"m.go":           "package m\n\nimport \"example.com/m/sub\"\n\nfunc M() { sub.Sub() }\n",
+		"sub/go.mod":     "module example.com/m/sub\n\ngo 1.22\n",
+		"sub/sub.go":     "package sub\n\nfunc Sub() {}\n",
+		"inner/i.go":     "package inner\n\nfunc I() {}\n",
+		"user/user.go":   "package user\n\nimport \"example.com/m/inner\"\n\nfunc U() { inner.I() }\n",
+		"user/doc.go":    "package user\n",
+		"m_test.go":      "package m" + emptyTest,
+		"user/u_test.go": "package user" + emptyTest,
+	})
+	l := loadModule(t, dir, WithPatterns(".", "./user")).loaded
+	var paths []string
+	for _, pkg := range l.graph {
+		if !slices.Contains(paths, pkg.PkgPath) {
+			paths = append(paths, pkg.PkgPath)
+		}
+	}
+	slices.Sort(paths)
+	assertEqual(t, "packages in the graph", paths, []string{tempPkg, tempPkg + "/inner", tempPkg + "/user"})
+}

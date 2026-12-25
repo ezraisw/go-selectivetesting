@@ -153,7 +153,7 @@ func TestCLI_GoTestRunWithSeveralArgs(t *testing.T) {
 }
 
 func TestCLI_OutputEmptyGroupsFlag(t *testing.T) {
-	res := runJSON(t, "-patterns=./chainext", "-outputemptygroups", "chain/leaf.go")
+	res := runJSON(t, "-patterns=./chainext", "-outputemptygroups", "iface/impl.go")
 	if len(res.Groups) != 1 || res.Groups[0].Name != "default" {
 		t.Errorf("groups = %+v, want only an empty default group", res.Groups)
 	}

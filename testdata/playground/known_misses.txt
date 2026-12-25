@@ -1,6 +1,4 @@
-money/amount.go:New -> example.com/shop.TestGiftPlugin
 native/asm/value.go:value -> example.com/shop/native/asm.TestEntry
-plugins/gift/gift.go -> example.com/shop.TestGiftPlugin
 pricing/extra.go:init -> example.com/shop/httpapi.TestGetOrder
 pricing/extra.go:init -> example.com/shop/httpapi.TestNotFound
 pricing/extra.go:init -> example.com/shop/order.TestPlaceWithMock

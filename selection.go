@@ -33,6 +33,12 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 	}
 
 	tests := make(map[testID]struct{})
+	for _, pkg := range im.packages {
+		fa.addPackageTests(tests, pkg)
+	}
+	for _, pkg := range im.dependents {
+		fa.addDependentTests(tests, pkg)
+	}
 	for i := 0; i < len(queue); i++ {
 		d, depth := queue[i].decl, queue[i].depth
 		if d.test {
@@ -55,5 +61,11 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 func (fa *FileAnalyzer) addPackageTests(tests map[testID]struct{}, pkg string) {
 	for name := range fa.testNames[pkg] {
 		tests[testID{pkg, name}] = struct{}{}
+	}
+}
+
+func (fa *FileAnalyzer) addDependentTests(tests map[testID]struct{}, pkg string) {
+	for _, dependent := range fa.loaded.dependents(pkg) {
+		fa.addPackageTests(tests, dependent)
 	}
 }

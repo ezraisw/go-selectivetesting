@@ -116,6 +116,12 @@ func TestDetermineTests_Depth(t *testing.T) {
 	}
 }
 
+// chain matches no pattern, so none of its own tests are selected.
+func TestDetermineTests_DependencyOutsidePatterns(t *testing.T) {
+	got := selectTests(t, "chain/leaf.go", selectivetesting.WithPatterns("./chainext"))
+	assertSelected(t, got, map[string][]string{"chainext": {"TestUseLeaf"}})
+}
+
 func TestDetermineTests_ChangedTestFileSelectsWholePackage(t *testing.T) {
 	got := selectTests(t, "chain/chain_test.go")
 	assertSelected(t, got, map[string][]string{"chain": {"*"}})
