@@ -2,6 +2,20 @@
 
 Perform selective testing on a Go project based on a list of input files and usage information.
 
+## What to Expect
+
+> If a change can affect the result of a test, that test is selected. Selecting an unaffected test is allowed. Missing an affected one is a bug.
+
+This holds when `-depth` is not limited, for the operating system, architecture and build flags used in the analysis. The exceptions are:
+
+- Anything outside the module's files: databases, network services, environment variables.
+- Tests that start another program, or read files outside their own package's `testdata/` without embedding them. `miscUsages` covers these by hand.
+- Tests that depend on source line numbers, or on another test having run first.
+- Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
+- Declarations and imports that were removed, and named imports that were added. The new code alone doesn't show them.
+
+[EXPECTATIONS.md](testdata/playground/EXPECTATIONS.md) shows this on a small shop: which tests each kind of change selects, and why. The tests of this repository check that it is true.
+
 ## CLI
 
 ### Installation
@@ -145,6 +159,10 @@ A method can be called without its name appearing anywhere, through an interface
 Tests that only use a mock are not selected when the real implementation changes.
 
 With a limited `-depth`, the way through the type takes more steps than a direct call.
+
+### Startup Code
+
+`init` functions, blank imports, and package variables whose initializer can run code affect every program that contains their package. When one of them is affected, all tests of the packages that depend on it are selected.
 
 ### JSON Output
 

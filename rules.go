@@ -55,43 +55,73 @@ func embedPatterns(comment *ast.CommentGroup) []string {
 	return patterns
 }
 
-// addDirectives marks the declarations that code outside of Go's own rules can reach: go:linkname connects any two
-// functions or variables, and C code can call what is exported to it from anywhere.
+// addDirectives adds the links that comments make outside of Go's own rules: go:linkname connects any two functions or
+// variables, and C code can call what is exported to it from anywhere.
 func (g *graph) addDirectives(pkg *packages.Package, file *ast.File, dir string) {
 	// The loader replaces files that use cgo with generated ones.
 	usesCgo := !slices.Contains(pkg.GoFiles, g.fset.File(file.Package).Name())
 
-	mark := func(name string, pos token.Pos, directive string) []*decl {
-		path := g.fset.Position(pos).Filename
-		if rel, err := filepath.Rel(dir, path); err == nil {
-			path = filepath.ToSlash(rel)
-		}
-		decls := g.named(testedPackage(pkg), name)
-		for _, d := range decls {
-			d.everything = directive + " in " + path
-		}
-		return decls
-	}
-
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			fields := strings.Fields(comment.Text)
+			place := func() string {
+				path := g.fset.Position(comment.Pos()).Filename
+				if rel, err := filepath.Rel(dir, path); err == nil {
+					path = filepath.ToSlash(rel)
+				}
+				return " in " + path
+			}
 			switch {
 			case len(fields) == 2 && fields[0] == "//export" && usesCgo:
-				mark(fields[1], comment.Pos(), "//export")
-			case len(fields) >= 2 && fields[0] == "//go:linkname":
-				linked := mark(fields[1], comment.Pos(), "go:linkname")
-				if len(fields) == 2 {
-					continue // It only allows others to link to the declaration.
+				for _, d := range g.topLevel(testedPackage(pkg), fields[1]) {
+					d.everything = "//export" + place()
 				}
-				for _, target := range g.linkTargets(fields[2]) {
-					for _, d := range linked {
-						target.addUser(d)
+			case len(fields) == 3 && fields[0] == "//go:linkname":
+				// With only one name, it allows others to link to it. Those have a directive with both.
+				targets := g.linkTargets(fields[2])
+				for _, d := range g.topLevel(testedPackage(pkg), fields[1]) {
+					for _, target := range targets {
+						if d.onlyDeclared {
+							target.addUser(d) // The target implements it.
+						} else {
+							d.addUser(target) // It implements the target.
+						}
+					}
+					if len(targets) == 0 && !d.onlyDeclared {
+						// It implements something outside of the graph, so it is unknown who calls it.
+						d.everything = "go:linkname" + place()
 					}
 				}
 			}
 		}
 	}
+}
+
+// addOutsideLinks marks the declarations that a package outside of the graph uses through go:linkname. That needs no
+// import, so the package can be one that doesn't seem to depend on the module.
+func (g *graph) addOutsideLinks(pkg *packages.Package) {
+	for _, file := range pkg.Syntax {
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
+				if !strings.HasPrefix(comment.Text, "//go:linkname ") {
+					continue
+				}
+				if fields := strings.Fields(comment.Text); len(fields) == 3 {
+					for _, target := range g.linkTargets(fields[2]) {
+						target.everything = "go:linkname in " + pkg.PkgPath
+					}
+				}
+			}
+		}
+	}
+}
+
+// topLevel returns the declarations of a function or variable of a package. Unlike named, it leaves out methods, unless
+// the name includes their type.
+func (g *graph) topLevel(pkg, name string) []*decl {
+	return slices.DeleteFunc(g.named(pkg, name), func(d *decl) bool {
+		return strings.Contains(d.name, ".") && !strings.Contains(name, ".")
+	})
 }
 
 // linkTargets returns the declarations that a go:linkname directive names, such as "example.com/a.name",
@@ -103,7 +133,7 @@ func (g *graph) linkTargets(target string) []*decl {
 	for pkg := range g.pkgs {
 		if name, ok := strings.CutPrefix(target, pkg+"."); ok {
 			name = strings.NewReplacer("(*", "", ")", "").Replace(name)
-			decls = append(decls, g.named(pkg, name)...)
+			decls = append(decls, g.topLevel(pkg, name)...)
 		}
 	}
 	return decls

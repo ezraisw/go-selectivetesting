@@ -309,12 +309,12 @@ func TestDetermineTests_TestMainSelectsWholePackage(t *testing.T) {
 	}
 }
 
-// The linker can connect go:linkname with any package, so everything is selected.
+// linked/b pulls functions out of linked/a, without naming them in Go code.
 func TestDetermineTests_Linkname(t *testing.T) {
-	everything := map[string][]string{"chain": {"*"}, "linked/b": {"*"}}
+	linked := map[string][]string{"linked/b": {"*"}}
 	for changed, want := range map[string]map[string][]string{
-		"linked/a/secret.go": everything,
-		"linked/a/hidden.go": everything,
+		"linked/a/secret.go": linked,
+		"linked/a/hidden.go": linked,
 		"linked/a/plain.go":  {},
 	} {
 		t.Run(changed, func(t *testing.T) {

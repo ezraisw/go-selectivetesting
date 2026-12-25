@@ -206,8 +206,9 @@ func TestCLI_EverythingSelected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CLI failed: %v\n%s", err, stderr)
 	}
-	if want := "note: everything selected: go.mod changed\n"; stderr != want {
-		t.Errorf("stderr = %q, want %q", stderr, want)
+	// With -cover, stderr also has a warning about GOCOVERDIR.
+	if want := "note: everything selected: go.mod changed\n"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 	}
 	var res result
 	if err := json.Unmarshal([]byte(stdout), &res); err != nil {

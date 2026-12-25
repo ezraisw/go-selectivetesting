@@ -108,6 +108,41 @@ func TestCanRunCode(t *testing.T) {
 	}
 }
 
+func TestDetermineTests_LinknamePush(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.22\n\nrequire example.com/ext v0.0.0\n\nreplace example.com/ext => ./ext\n",
+		// impl implements a function that api only declares.
+		"api/api.go":    "package api\n\nfunc provided() int\n\nfunc Use() int { return provided() }\n",
+		"api/empty.s":   "// This file lets the package declare functions without a body.\n",
+		"api/a_test.go": "package api\n\nimport \"testing\"\n\nfunc TestUse(t *testing.T) { Use() }\n",
+		"impl/impl.go":  "package impl\n\nimport _ \"unsafe\"\n\n//go:linkname provide example.com/m/api.provided\nfunc provide() int { return value() }\n",
+		"impl/value.go": "package impl\n\nfunc value() int { return 1 }\n",
+		// A package outside of the graph can call this one.
+		"hook/hook.go": "package hook\n\nimport _ \"unsafe\"\n\n//go:linkname hook time.unknownHook\nfunc hook() {}\n",
+		// This one is only made available.
+		"open/open.go": "package open\n\nimport _ \"unsafe\"\n\n//go:linkname open\nfunc open() {}\n",
+		// A package of another module, which doesn't import this one, pulls a function out of it.
+		"ext/go.mod":       "module example.com/ext\n\ngo 1.22\n",
+		"ext/ext.go":       "package ext\n\nimport _ \"unsafe\"\n\n//go:linkname pulled example.com/m/pulled.pulled\nfunc pulled()\n\nfunc Call() { pulled() }\n",
+		"ext/empty.s":      "// This file lets the package declare functions without a body.\n",
+		"pulled/pulled.go": "package pulled\n\nfunc pulled() {}\n\nfunc other() {}\n",
+		"other/o.go":       "package other\n\nimport \"example.com/ext\"\n\nfunc O() { ext.Call() }\n",
+		"other/o_test.go":  "package other" + emptyTest,
+	})
+	fa := loadModule(t, dir)
+	all := []string{tempPkg + "/api.TestUse", tempPkg + "/other.TestIt"}
+	for file, want := range map[string][]string{
+		"impl/value.go":    {tempPkg + "/api.TestUse"},
+		"hook/hook.go":     all,
+		"open/open.go":     {},
+		"pulled/pulled.go": all,
+	} {
+		selected := selectPaths(fa, filepath.Join(dir, filepath.FromSlash(file)))
+		assertEqual(t, "tests selected for "+file, sortedIDs(selected), want)
+	}
+}
+
 // C code can call a function that is exported to it from anywhere.
 func TestDetermineTests_ExportedToC(t *testing.T) {
 	t.Parallel()
