@@ -39,13 +39,17 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 	for _, pkg := range im.dependents {
 		fa.addDependentTests(tests, pkg)
 	}
+	started := make(map[string]bool) // The packages whose startup code is affected.
 	for i := 0; i < len(queue); i++ {
 		d, depth := queue[i].decl, queue[i].depth
 		if d.test {
 			tests[testID{d.pkg, d.name}] = struct{}{}
 		}
-		if d.testMain {
+		if d.testMain || d.startup && d.inTest {
 			fa.addPackageTests(tests, d.pkg)
+		} else if d.startup && !started[d.pkg] {
+			started[d.pkg] = true
+			fa.addDependentTests(tests, d.pkg)
 		}
 
 		if fa.depth > 0 && depth >= fa.depth {

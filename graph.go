@@ -22,7 +22,7 @@ type declID struct {
 	line, column int
 }
 
-// decl is a top-level function or method, or one spec of a const, var or type declaration.
+// decl is a top-level function or method, one spec of a const, var or type declaration, or a blank import.
 type decl struct {
 	id       declID
 	pkg      string   // The import path of the tested package, see testedPackage.
@@ -31,6 +31,7 @@ type decl struct {
 	inTest   bool     // Declared in a _test.go file.
 	test     bool     // Run by go test.
 	testMain bool
+	startup  bool // Runs when a program that contains its package starts.
 	usedBy   map[*decl]struct{}
 }
 
@@ -119,6 +120,13 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 			var repeated *decl // The last constant with a value.
 			for _, spec := range d.Specs {
 				switch spec := spec.(type) {
+				case *ast.ImportSpec:
+					if !importsStartupCode(spec) {
+						continue
+					}
+					if added := g.addDecl(pkg, spec, "import "+spec.Path.Value, nil); added != nil {
+						added.startup = true
+					}
 				case *ast.TypeSpec:
 					names := []string{spec.Name.Name}
 					if iface, ok := spec.Type.(*ast.InterfaceType); ok {
@@ -131,10 +139,12 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 						names = append(names, name.Name)
 					}
 					added := g.addDecl(pkg, spec, strings.Join(names, ", "), names)
-					if d.Tok != token.CONST || added == nil {
+					if added == nil {
 						continue
 					}
-					if len(spec.Values) > 0 {
+					if d.Tok == token.VAR {
+						added.startup = canRunCode(pkg.TypesInfo, spec)
+					} else if len(spec.Values) > 0 {
 						repeated = added
 					} else if repeated != nil {
 						// A constant without a value repeats the expression above it, and so uses the same things.
@@ -163,7 +173,11 @@ func (g *graph) addFunc(pkg *packages.Package, fn *ast.FuncDecl, examples map[st
 		names = append(names, name)
 	}
 	added := g.addDecl(pkg, fn, name, names)
-	if added == nil || !added.inTest || fn.Recv != nil {
+	if added == nil || fn.Recv != nil {
+		return
+	}
+	added.startup = name == "init"
+	if !added.inTest {
 		return
 	}
 	added.testMain = name == "TestMain" && takes(fn, "M")

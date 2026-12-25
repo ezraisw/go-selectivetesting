@@ -33,7 +33,7 @@ A row marked "known miss" describes what should happen, but doesn't yet. Its che
 | `store/memory.go` | `store`, `httpapi.TestGetOrder`, `order.TestServiceSuite` | `order.TestPlaceWithMock`, `shipping` | | Only users of the real store can notice |
 | `store/seed.sql` | `store.TestSeeded`, `httpapi.TestGetOrder` | `order.TestPlaceWithMock`, `shipping` | known miss | Embedded file |
 | `store/testdata/extra.sql` | `store`, `httpapi.TestGetOrder` | `order.TestPlaceWithMock`, `shipping` | known miss | Two rules apply: embedded, and test data |
-| `pricing/register.go` | `pricing`, `order`, `httpapi` | `shipping`, `money` | known miss | `init()` runs in every package that depends on it |
+| `pricing/register.go` | `pricing`, `order`, `httpapi` | `shipping`, `money` | | `init()` runs in every package that depends on it |
 | `httpapi/testdata/order.json` | `httpapi` | `order`, `store`, `shipping` | known miss | Test data belongs to its package |
 | `shipping/setup.go` | `shipping` | `money`, `order` | | `TestMain` runs for every test of the package |
 | `native/c/twice.go` | `native/c` | `shipping` | | cgo |
