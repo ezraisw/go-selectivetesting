@@ -41,8 +41,8 @@ A row marked "known miss" describes what should happen, but doesn't yet. Its che
 | `native/asm/entry_amd64.s` | `native/asm` | `shipping` | known miss | Assembly file of a package |
 | `rates/rates.go` | `shipping` | `money`, `store` | known miss | Module included through a local `replace` |
 | `plugins/gift/gift.go` | `shop` | `shipping` | known miss | Same |
-| `shop.go` | `shop.TestVersion`, `shop.ExampleVersion` | `shipping` | known miss | Helper in an external test package, example |
-| `sku.go` | `shop.FuzzParseSKU` | `shop.TestVersion`, `shipping` | known miss | Fuzz test |
+| `shop.go` | `shop.TestVersion`, `shop.ExampleVersion` | `shipping` | | Helper in an external test package, example |
+| `sku.go` | `shop.FuzzParseSKU` | `shop.TestVersion`, `shipping` | | Fuzz test |
 | `order/mock_test.go` | `order.TestPlaceWithMock` | `store`, `shipping` | | Test files are followed too |
 | `go.mod` | `*` | | known miss | Any dependency may have changed |
 | `config.yaml` | `*` | | known miss | No rule knows this file |

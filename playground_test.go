@@ -98,10 +98,6 @@ func goInPlayground(t *testing.T, args ...string) []byte {
 	return out
 }
 
-func isTestName(name string) bool {
-	return strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Fuzz") || strings.HasPrefix(name, "Example")
-}
-
 // allTests returns everything that go test runs in the playground by default.
 func allTests(t *testing.T) map[testID]struct{} {
 	t.Helper()
@@ -117,7 +113,7 @@ func allTests(t *testing.T) map[testID]struct{} {
 				all[testID{fields[1], name}] = struct{}{}
 			}
 			names = nil
-		case len(fields) == 1 && isTestName(fields[0]):
+		case len(fields) == 1 && !strings.HasPrefix(fields[0], "Benchmark"):
 			names = append(names, fields[0])
 		}
 	}
@@ -388,6 +384,16 @@ func TestPlayground_Coverage(t *testing.T) {
 		)
 		if d := fa.graph.declAtLine(playgroundPath(t, filepath.FromSlash(block.file)), block.line); d != nil {
 			changed = block.file + ":" + d.name
+			// A file can declare several init functions.
+			n := 1
+			for _, other := range fa.graph.declsIn(d.id.file) {
+				if other.name == d.name && other.id.line < d.id.line {
+					n++
+				}
+			}
+			if n > 1 {
+				changed += fmt.Sprintf("#%d", n)
+			}
 			selected = fa.follow(impact{decls: []*decl{d}})
 		} else {
 			// The graph leaves out modules that don't use the shop.

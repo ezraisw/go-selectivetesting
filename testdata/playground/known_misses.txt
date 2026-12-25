@@ -19,6 +19,13 @@ pricing/register.go:init -> example.com/shop/order.TestServiceSuite
 pricing/register.go:init -> example.com/shop/pricing.TestHalf
 pricing/register.go:init -> example.com/shop/pricing.TestNone
 pricing/register.go:init -> example.com/shop/pricing.TestUnknown
+pricing/register.go:init#2 -> example.com/shop/httpapi.TestGetOrder
+pricing/register.go:init#2 -> example.com/shop/httpapi.TestNotFound
+pricing/register.go:init#2 -> example.com/shop/order.TestPlaceWithMock
+pricing/register.go:init#2 -> example.com/shop/order.TestServiceSuite
+pricing/register.go:init#2 -> example.com/shop/pricing.TestHalf
+pricing/register.go:init#2 -> example.com/shop/pricing.TestNone
+pricing/register.go:init#2 -> example.com/shop/pricing.TestUnknown
 pricing/registry.go:Register -> example.com/shop/httpapi.TestGetOrder
 pricing/registry.go:Register -> example.com/shop/httpapi.TestNotFound
 pricing/registry.go:Register -> example.com/shop/order.TestPlaceWithMock
@@ -28,5 +35,3 @@ pricing/registry.go:Register -> example.com/shop/pricing.TestNone
 pricing/registry.go:Register -> example.com/shop/pricing.TestUnknown
 rates/rates.go -> example.com/shop/shipping.TestCost
 rates/rates.go -> example.com/shop/shipping.TestFree
-shop.go:Version -> example.com/shop.ExampleVersion
-sku.go:ParseSKU -> example.com/shop.FuzzParseSKU

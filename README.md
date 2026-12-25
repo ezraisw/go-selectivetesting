@@ -127,6 +127,8 @@ With a limited `-depth`, the way through the type takes more steps than a direct
 
 If you choose not to use `-gotestrun`, the application will output a JSON containing all the testing groups.
 
+Tests are all functions that `go test` runs by default: `Test*`, `Fuzz*` with its seed inputs, and `Example*` with an expected output.
+
 ```json
 {
   "uniqueTestCount": 17,

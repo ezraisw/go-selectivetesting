@@ -157,6 +157,59 @@ func TestGraph_RepeatedConstants(t *testing.T) {
 	assertEqual(t, "tests selected for unit.go", sortedIDs(selected), []string{tempPkg + ".TestGB"})
 }
 
+// Everything that go test runs by default is a test.
+func TestGraph_TestKinds(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"m.go": "package m\n\nfunc TestInOrdinaryFile() {}\n",
+		"m_test.go": `package m
+
+import (
+	"fmt"
+	"testing"
+)
+
+type T struct{}
+
+func TestA(t *testing.T) {}
+
+func Test(t *testing.T) {}
+
+func Test1(*testing.T) {}
+
+func FuzzB(f *testing.F) { f.Fuzz(func(t *testing.T, s string) {}) }
+
+func ExampleT() {
+	fmt.Println("x")
+	// Output: x
+}
+
+func ExampleT_empty() {
+	// Output:
+}
+
+func ExampleT_noOutput() { fmt.Println("x") }
+
+func BenchmarkG(b *testing.B) {}
+
+func Testdata(t *testing.T) {}
+
+func (T) TestE(t *testing.T) {}
+`,
+		"main/main.go":      "package main\n\nfunc main() {}\n",
+		"main/main_test.go": "package main\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n",
+	})
+	fa := loadModule(t, dir)
+	for pkg, want := range map[string][]string{
+		tempPkg:           {"ExampleT", "ExampleT_empty", "FuzzB", "Test", "Test1", "TestA"},
+		tempPkg + "/main": {"TestMain"}, // An ordinary test, because it takes a *testing.T.
+	} {
+		got := fa.testNames[pkg].ToSlice()
+		sort.Strings(got)
+		assertEqual(t, "tests of "+pkg, got, want)
+	}
+}
+
 func TestGraph_Names(t *testing.T) {
 	t.Parallel()
 	dir := writeModule(t, map[string]string{

@@ -2,11 +2,14 @@ package selectivetesting
 
 import (
 	"go/ast"
+	"go/doc"
 	"go/token"
 	"go/types"
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
@@ -101,10 +104,17 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 		return true
 	})
 
+	examples := make(map[string]bool) // Those that go test runs.
+	if strings.HasSuffix(tokenFile.Name(), "_test.go") {
+		for _, example := range doc.Examples(file) {
+			examples["Example"+example.Name] = example.Output != "" || example.EmptyOutput
+		}
+	}
+
 	for _, d := range file.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
-			g.addFunc(pkg, d)
+			g.addFunc(pkg, d, examples)
 		case *ast.GenDecl:
 			var repeated *decl // The last constant with a value.
 			for _, spec := range d.Specs {
@@ -146,7 +156,7 @@ func interfaceMethods(iface *ast.InterfaceType) []string {
 	return names
 }
 
-func (g *graph) addFunc(pkg *packages.Package, fn *ast.FuncDecl) {
+func (g *graph) addFunc(pkg *packages.Package, fn *ast.FuncDecl, examples map[string]bool) {
 	name, names := fn.Name.Name, []string{fn.Name.Name}
 	if fn.Recv != nil && len(fn.Recv.List) > 0 {
 		name = baseTypeName(fn.Recv.List[0].Type) + "." + name
@@ -156,8 +166,38 @@ func (g *graph) addFunc(pkg *packages.Package, fn *ast.FuncDecl) {
 	if added == nil || !added.inTest || fn.Recv != nil {
 		return
 	}
-	added.testMain = name == "TestMain"
-	added.test = !added.testMain && strings.HasPrefix(name, "Test")
+	added.testMain = name == "TestMain" && takes(fn, "M")
+	added.test = isTestName(name, "Test") && takes(fn, "T") || isTestName(name, "Fuzz") && takes(fn, "F") || examples[name]
+}
+
+// isTestName reports whether go test takes a function for a test with the given prefix: TestA and Test1, not Testdata.
+func isTestName(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return rest == "" || !unicode.IsLower(r)
+}
+
+// takes reports whether a pointer to the given type of package testing is the only parameter of fn. Like go test, it
+// doesn't check which package the type is from.
+func takes(fn *ast.FuncDecl, typeName string) bool {
+	params := fn.Type.Params.List
+	if len(params) != 1 || len(params[0].Names) > 1 {
+		return false
+	}
+	pointer, ok := params[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	switch t := pointer.X.(type) {
+	case *ast.Ident: // From a dot import.
+		return t.Name == typeName
+	case *ast.SelectorExpr:
+		return t.Sel.Name == typeName
+	}
+	return false
 }
 
 // baseTypeName returns T for receiver types such as *T and T[K].
