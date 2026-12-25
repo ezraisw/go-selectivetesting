@@ -1,0 +1,71 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+
+require example.com/dep v1.0.0
+-- vendor/modules.txt --
+# example.com/dep v1.0.0
+## explicit; go 1.26
+example.com/dep
+-- vendor/example.com/dep/dep.go --
+package dep
+
+import _ "embed"
+
+//go:embed help.md
+var Help string
+
+//go:embed data.txt
+var Data string
+
+func Dep() int { return 1 }
+-- vendor/example.com/dep/help.md --
+one
+-- vendor/example.com/dep/data.txt --
+one
+-- p/p.go --
+package p
+
+import "example.com/dep"
+
+func Help() string { return dep.Help + dep.Data }
+func Dep() int     { return dep.Dep() }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestHelp(t *testing.T) {
+	if Help() != "one\none\n" {
+		t.Fatal(Help())
+	}
+}
+
+func TestDep(t *testing.T) {
+	if Dep() != 1 {
+		t.Fatal(Dep())
+	}
+}
+-- other/o_test.go --
+package other
+
+import "testing"
+
+func TestOther(t *testing.T) {}
+-- @md/vendor/example.com/dep/help.md --
+two
+-- @txt/vendor/example.com/dep/data.txt --
+two
+-- @go/vendor/example.com/dep/dep.go --
+package dep
+
+import _ "embed"
+
+//go:embed help.md
+var Help string
+
+//go:embed data.txt
+var Data string
+
+func Dep() int { return 2 }

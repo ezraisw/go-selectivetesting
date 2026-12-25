@@ -1,0 +1,40 @@
+testargs: -a
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- common/common.go --
+package common
+
+// int common(void);
+import "C"
+
+func Common() int { return int(C.common()) }
+-- common/c.c --
+#include "value.h"
+int common(void) { return VALUE; }
+-- common/value.h --
+#define VALUE 1
+-- user/user.go --
+package user
+
+/*
+#cgo CFLAGS: -I${SRCDIR}/../common
+#include "value.h"
+static int value(void) { return VALUE; }
+*/
+import "C"
+
+func Value() int { return int(C.value()) }
+-- user/user_test.go --
+package user
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() != 1 {
+		t.Fatal(Value())
+	}
+}
+-- @header/common/value.h --
+#define VALUE 2

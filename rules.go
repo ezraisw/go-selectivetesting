@@ -59,19 +59,22 @@ func embedPatterns(comment *ast.CommentGroup) []string {
 // variables, and C code can call what is exported to it from anywhere.
 func (g *graph) addDirectives(pkg *packages.Package, file *ast.File, dir string) {
 	// The loader replaces files that use cgo with generated ones.
-	usesCgo := !slices.Contains(pkg.GoFiles, g.fset.File(file.Package).Name())
+	name := g.fset.File(file.Package).Name()
+	usesCgo := !slices.Contains(pkg.GoFiles, name)
 
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			fields := strings.Fields(comment.Text)
 			place := func() string {
 				path := g.fset.Position(comment.Pos()).Filename
-				if rel, err := filepath.Rel(dir, path); err == nil {
+				if rel, err := filepath.Rel(resolveFolder(dir), filepath.Join(resolveFolder(filepath.Dir(path)), filepath.Base(path))); err == nil {
 					path = filepath.ToSlash(rel)
 				}
 				return " in " + path
 			}
 			switch {
+			case strings.HasPrefix(comment.Text, "//go:debug "):
+				g.debug[name] = true
 			case len(fields) == 2 && fields[0] == "//export" && usesCgo:
 				for _, d := range g.topLevel(testedPackage(pkg), fields[1]) {
 					d.everything = "//export" + place()
@@ -80,6 +83,7 @@ func (g *graph) addDirectives(pkg *packages.Package, file *ast.File, dir string)
 				// With only one name, it allows others to link to it. Those have a directive with both.
 				targets := g.linkTargets(fields[2])
 				for _, d := range g.topLevel(testedPackage(pkg), fields[1]) {
+					g.linked[name] = append(g.linked[name], d)
 					for _, target := range targets {
 						if d.onlyDeclared {
 							target.addUser(d) // The target implements it.

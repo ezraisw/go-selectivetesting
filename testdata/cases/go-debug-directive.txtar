@@ -1,0 +1,26 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+func Recovered() (v any) {
+	defer func() { v = recover() }()
+	panic(nil)
+}
+-- p/debug_test.go --
+package p
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestPanicNil(t *testing.T) {
+	if Recovered() == nil {
+		t.Fatal("nil")
+	}
+}
+-- @debug/p/debug_test.go --
+//go:debug panicnil=1
+package p

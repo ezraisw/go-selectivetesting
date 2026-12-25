@@ -1,6 +1,7 @@
 package selectivetesting
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,116 +14,6 @@ import (
 
 // defaultIgnore are patterns of files that don't affect tests, unless a rule knows better.
 var defaultIgnore = []string{"*.md", "LICENSE*", ".gitignore", ".editorconfig", ".github/..."}
-
-// knownFile is a file that the loader reports for a package.
-type knownFile struct {
-	pkg  *packages.Package
-	path string // As the loader reports it.
-	kind fileKind
-}
-
-type fileKind int
-
-const (
-	goFile fileKind = iota
-	cgoFile
-	excludedFile // By build constraints.
-	otherFile    // Assembly, C and similar.
-)
-
-// fileIndex finds the packages of a file. All paths in it are resolved, see resolve.
-type fileIndex struct {
-	dir     string                         // The folder of the module.
-	files   map[string][]knownFile         // By path.
-	folders map[string][]*packages.Package // The packages in a folder.
-	goMods  map[string]bool                // The go.mod files of other local modules that are loaded.
-}
-
-func newFileIndex(l *loaded) *fileIndex {
-	x := &fileIndex{
-		dir:     resolveFolder(l.dir),
-		files:   make(map[string][]knownFile),
-		folders: make(map[string][]*packages.Package),
-		goMods:  make(map[string]bool),
-	}
-
-	resolved := make(map[string]string) // By folder, because most files share it with others.
-	add := func(pkg *packages.Package, file string, kind fileKind) {
-		folder, ok := resolved[filepath.Dir(file)]
-		if !ok {
-			folder = resolveFolder(filepath.Dir(file))
-			resolved[filepath.Dir(file)] = folder
-		}
-		if !slices.Contains(x.folders[folder], pkg) {
-			x.folders[folder] = append(x.folders[folder], pkg)
-		}
-		known := knownFile{pkg, file, kind}
-		location := filepath.Join(folder, filepath.Base(file))
-		x.files[location] = append(x.files[location], known)
-
-		// A symlink is found by its target too, which is the file that really changes.
-		if info, err := os.Lstat(file); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			if target, err := filepath.EvalSymlinks(file); err == nil && target != location {
-				x.files[target] = append(x.files[target], known)
-			}
-		}
-	}
-
-	inGraph := util.SetFrom(l.graph)
-	for _, pkgs := range l.byPath {
-		for _, pkg := range pkgs {
-			if isTestBinary(pkg) || !inGraph.Has(pkg) && !isLocal(pkg) {
-				continue
-			}
-			if pkg.Module != nil && pkg.Module.GoMod != "" && pkg.Module.Dir != l.dir {
-				x.goMods[filepath.Join(resolveFolder(filepath.Dir(pkg.Module.GoMod)), "go.mod")] = true
-			}
-			for _, file := range pkg.GoFiles {
-				if slices.Contains(pkg.CompiledGoFiles, file) {
-					add(pkg, file, goFile)
-				} else {
-					add(pkg, file, cgoFile)
-				}
-			}
-			for _, file := range pkg.IgnoredFiles {
-				add(pkg, file, excludedFile)
-			}
-			for _, file := range pkg.OtherFiles {
-				add(pkg, file, otherFile)
-			}
-		}
-	}
-	return x
-}
-
-// isLocal reports whether the files of a package can be changed by the user. That is so for vendored packages, and for
-// those of a workspace or a local replace, but not for the standard library and downloaded modules.
-func isLocal(pkg *packages.Package) bool {
-	m := pkg.Module
-	if m == nil {
-		return false
-	}
-	return m.Dir == "" || m.Version == "" || m.Replace != nil && m.Replace.Version == ""
-}
-
-// resolveFolder returns the absolute path of a folder without symlinks. If it doesn't exist, that applies to the part
-// that does.
-func resolveFolder(folder string) string {
-	abs, err := filepath.Abs(folder)
-	if err != nil {
-		return folder
-	}
-	missing := ""
-	for current := abs; ; current = filepath.Dir(current) {
-		if resolved, err := filepath.EvalSymlinks(current); err == nil {
-			return filepath.Join(resolved, missing)
-		}
-		if current == filepath.Dir(current) {
-			return abs
-		}
-		missing = filepath.Join(filepath.Base(current), missing)
-	}
-}
 
 // classify returns what the changed files affect directly.
 //
@@ -140,13 +31,14 @@ func (fa *FileAnalyzer) classify(paths []string) impact {
 
 		// Each rule has to run, so these can't be combined with ||.
 		known := fa.addMiscUsages(&im, abs, file)
-		known = fa.addPackageFile(&im, file) || known
-		known = fa.addEmbeddedFile(&im, file) || known
-		known = fa.addTestData(&im, file) || known
-		known = fa.addModuleFile(&im, file) || known
-		if !known && !fa.cannotMatter(file) {
-			im.everything = append(im.everything, fa.relativePath(file)+` changed. If it can't affect tests, add it to "ignore". `+
-				`If it affects some, use "miscUsages".`)
+		for _, name := range append([]string{file}, fa.index.linksTo(file)...) {
+			known = fa.addPackageFile(&im, name) || known
+			known = fa.addEmbeddedFile(&im, name) || known
+			known = fa.addTestData(&im, name) || known
+			known = fa.addModuleFile(&im, name) || known
+		}
+		if !known {
+			fa.addUnknownFile(&im, file)
 		}
 	}
 	return im
@@ -154,8 +46,10 @@ func (fa *FileAnalyzer) classify(paths []string) impact {
 
 // relativePath returns the path of a file from the folder of the module, separated by slashes. It starts with "../" for
 // files outside of the module.
-func (fa *FileAnalyzer) relativePath(file string) string {
-	rel, err := filepath.Rel(fa.index.dir, file)
+func (fa *FileAnalyzer) relativePath(file string) string { return relativeTo(fa.index.dir, file) }
+
+func relativeTo(folder, file string) string {
+	rel, err := filepath.Rel(folder, file)
 	if err != nil {
 		return filepath.ToSlash(file)
 	}
@@ -172,7 +66,12 @@ func (fa *FileAnalyzer) addMiscUsages(im *impact, abs, file string) bool {
 		}
 		known = true
 		for _, user := range miscUsage.UsedBy {
-			im.decls = append(im.decls, fa.miscUserDecls(user)...)
+			decls := fa.miscUserDecls(user)
+			if len(decls) == 0 {
+				im.notes = append(im.notes, fmt.Sprintf("miscUsages says that %s is used by %s, but finds nothing there",
+					fa.relativePath(file), user.PkgPath))
+			}
+			im.decls = append(im.decls, decls...)
 		}
 	}
 	return known
@@ -209,13 +108,24 @@ func (fa *FileAnalyzer) addPackageFile(im *impact, file string) bool {
 	for _, f := range fa.index.files[file] {
 		known = true
 		switch {
-		case !fa.inModule(fa.loaded, f.pkg) || f.kind == otherFile:
+		case !fa.index.inGraph.Has(f.pkg):
 			im.dependents = append(im.dependents, f.pkg.PkgPath)
+		case f.kind == otherFile:
+			im.dependents = append(im.dependents, f.pkg.PkgPath)
+			if isHeader(file) {
+				// Any package that uses cgo can include it.
+				im.dependents = append(im.dependents, fa.index.cgoPkgs...)
+			}
 		case f.kind == goFile:
 			im.decls = append(im.decls, fa.graph.declsIn(f.path)...)
+			im.decls = append(im.decls, fa.graph.linked[f.path]...)
+			if fa.graph.debug[f.path] {
+				// It changes the settings of the program that the package is built into, which is its own test binary.
+				im.packages = append(im.packages, testedPackage(f.pkg))
+			}
 		default:
 			// C code can be used by the whole package. Of an excluded file, it is unknown what it did before.
-			im.decls = append(im.decls, fa.graph.pkgs[testedPackage(f.pkg)]...)
+			fa.addWholePackage(im, f.pkg, file)
 		}
 	}
 	if known || filepath.Ext(file) != ".go" || exists(file) {
@@ -225,35 +135,53 @@ func (fa *FileAnalyzer) addPackageFile(im *impact, file string) bool {
 	// What a deleted file declared is no longer known, so the rest of its package counts as changed.
 	for _, pkg := range fa.index.folders[filepath.Dir(file)] {
 		known = true
-		if fa.inModule(fa.loaded, pkg) {
-			im.decls = append(im.decls, fa.graph.pkgs[testedPackage(pkg)]...)
-		} else {
-			im.dependents = append(im.dependents, pkg.PkgPath)
-		}
+		fa.addWholePackage(im, pkg, file)
 	}
 	return known
 }
 
-func exists(file string) bool {
-	_, err := os.Lstat(file)
-	return err == nil
+// addWholePackage adds everything that a file of a package could affect.
+func (fa *FileAnalyzer) addWholePackage(im *impact, pkg *packages.Package, file string) {
+	switch {
+	case strings.HasSuffix(file, "_test.go"):
+		im.packages = append(im.packages, testedPackage(pkg)) // It is only part of its own test binary.
+	case fa.index.inGraph.Has(pkg):
+		im.decls = append(im.decls, fa.graph.pkgs[testedPackage(pkg)]...)
+	default:
+		im.dependents = append(im.dependents, pkg.PkgPath)
+	}
+}
+
+func isHeader(file string) bool {
+	return slices.Contains([]string{".h", ".hh", ".hpp", ".hxx"}, strings.ToLower(filepath.Ext(file)))
 }
 
 // addEmbeddedFile adds the variables that embed a file, also if the file has been deleted.
 func (fa *FileAnalyzer) addEmbeddedFile(im *impact, file string) bool {
 	known := false
 	for folder := filepath.Dir(file); ; folder = filepath.Dir(folder) {
-		rel, err := filepath.Rel(folder, file)
-		if err != nil {
-			return known
-		}
+		rel := relativeTo(folder, file)
+		matches := func(pattern string) bool { return embeds(pattern, rel) }
+
 		for _, pkg := range fa.index.folders[folder] {
-			for _, d := range fa.graph.pkgs[testedPackage(pkg)] {
-				if slices.ContainsFunc(d.embeds, func(pattern string) bool { return embeds(pattern, filepath.ToSlash(rel)) }) {
-					im.decls = append(im.decls, d)
-					known = true
+			claimed := false
+			if fa.index.inGraph.Has(pkg) {
+				for _, d := range fa.graph.pkgs[testedPackage(pkg)] {
+					if slices.ContainsFunc(d.embeds, matches) {
+						im.decls = append(im.decls, d)
+						claimed = true
+					}
 				}
 			}
+			// The variable is unknown if the package is not in the graph, or if its comment is not right above it.
+			if !claimed && slices.ContainsFunc(pkg.EmbedPatterns, func(pattern string) bool {
+				// The loader puts the folder of the package in front.
+				return matches(filepath.ToSlash(strings.TrimPrefix(pattern, pkg.Dir+string(filepath.Separator))))
+			}) {
+				fa.addWholePackage(im, pkg, "")
+				claimed = true
+			}
+			known = known || claimed
 		}
 		if folder == filepath.Dir(folder) {
 			return known
@@ -283,30 +211,46 @@ func embeds(pattern, file string) bool {
 
 // addTestData adds the tests that can read a file below a testdata folder.
 func (fa *FileAnalyzer) addTestData(im *impact, file string) bool {
-	parts := strings.Split(fa.relativePath(file), "/")
-	i := slices.Index(parts[:len(parts)-1], "testdata")
-	if i < 0 || parts[0] == ".." {
-		return false
-	}
-	folder := filepath.Join(fa.index.dir, filepath.Join(parts[:i]...))
+	for _, m := range fa.index.modules {
+		parts := strings.Split(relativeTo(m.dir, file), "/")
+		i := slices.Index(parts[:len(parts)-1], "testdata")
+		if i < 0 || parts[0] == ".." {
+			continue
+		}
+		folder := filepath.Join(m.dir, filepath.Join(parts[:i]...))
+		if fa.index.isUnmatchedPackage(folder) {
+			return true // Its tests match no pattern, and no other package depends on it.
+		}
 
-	// The tests of the package next to it, or else of all packages below the folder that holds it.
-	var pkgs []string
-	for _, pkg := range fa.index.folders[folder] {
-		pkgs = append(pkgs, testedPackage(pkg))
-	}
-	if len(pkgs) == 0 {
-		for other, below := range fa.index.folders {
-			if !strings.HasPrefix(other, folder+string(filepath.Separator)) {
-				continue
-			}
-			for _, pkg := range below {
-				pkgs = append(pkgs, testedPackage(pkg))
+		known := false
+		for _, pkg := range fa.index.folders[folder] {
+			known = true
+			if hasTestFiles(folder) {
+				im.packages = append(im.packages, testedPackage(pkg))
+			} else {
+				// A package without tests of its own provides the data to others.
+				im.dependents = append(im.dependents, testedPackage(pkg))
 			}
 		}
+		if known {
+			return true
+		}
+
+		// There is no package next to it, so it can be for all packages below the folder that holds it.
+		for other, pkgs := range fa.index.folders {
+			if !isBelow(other, folder) {
+				continue
+			}
+			for _, pkg := range pkgs {
+				known = true
+				im.packages = append(im.packages, testedPackage(pkg))
+			}
+		}
+		if known {
+			return true
+		}
 	}
-	im.packages = append(im.packages, pkgs...)
-	return len(pkgs) > 0
+	return false
 }
 
 // addModuleFile adds everything if a file decides which packages the module is built with.
@@ -318,7 +262,7 @@ func (fa *FileAnalyzer) addModuleFile(im *impact, file string) bool {
 	if name == "go.work" || name == "go.work.sum" {
 		// The go command looks for it in the folder of the module, and in every folder above.
 		folder := filepath.Dir(file)
-		known = folder == fa.index.dir || strings.HasPrefix(fa.index.dir, strings.TrimSuffix(folder, string(filepath.Separator))+string(filepath.Separator))
+		known = folder == fa.index.dir || isBelow(fa.index.dir, folder)
 	}
 	if work := os.Getenv("GOWORK"); filepath.IsAbs(work) {
 		known = known || strings.TrimSuffix(file, ".sum") == filepath.Join(resolveFolder(filepath.Dir(work)), filepath.Base(work))
@@ -330,23 +274,41 @@ func (fa *FileAnalyzer) addModuleFile(im *impact, file string) bool {
 	return known
 }
 
-// cannotMatter reports whether a file that no rule knows can be left out.
-func (fa *FileAnalyzer) cannotMatter(file string) bool {
-	rel := fa.relativePath(file)
-	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return true
+// addUnknownFile adds everything that a file can affect that no rule knows, unless it can't matter.
+func (fa *FileAnalyzer) addUnknownFile(im *impact, file string) {
+	everything := func() {
+		im.everything = append(im.everything, fa.relativePath(file)+` changed. If it can't affect tests, add it to "ignore". `+
+			`If it affects some, use "miscUsages".`)
 	}
-	// A folder with its own go.mod is another module.
-	for folder := path.Dir(rel); folder != "."; folder = path.Dir(folder) {
-		if exists(filepath.Join(fa.index.dir, filepath.FromSlash(folder), "go.mod")) {
-			return true
-		}
+
+	// git lists a changed submodule as a folder, which can contain a module.
+	if slices.ContainsFunc(fa.index.modules, func(m *localModule) bool { return m.dir == file || isBelow(m.dir, file) }) {
+		everything()
+		return
 	}
-	// The loader reports every Go file that the packages matched by the patterns depend on.
-	if path.Ext(rel) == ".go" {
-		return true
+	m := fa.index.moduleOf(file)
+	if m == nil {
+		return // It is outside of the modules that are used.
 	}
-	return slices.ContainsFunc(slices.Concat(defaultIgnore, fa.ignore), func(pattern string) bool {
+	if path.Ext(file) == ".go" {
+		return // The loader reports every Go file that the packages matched by the patterns depend on.
+	}
+	rel := relativeTo(m.dir, file)
+	if slices.ContainsFunc(slices.Concat(defaultIgnore, fa.ignore), func(pattern string) bool {
 		return util.MatchFilePattern(pattern, rel)
-	})
+	}) {
+		return
+	}
+	if fa.index.isInUnmatchedPackage(m, file) {
+		return
+	}
+
+	if m.dir == fa.index.dir {
+		everything()
+		return
+	}
+	// Another module can only affect the tests that depend on it.
+	for _, pkg := range m.pkgs {
+		im.dependents = append(im.dependents, pkg.PkgPath)
+	}
 }

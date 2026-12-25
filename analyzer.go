@@ -113,7 +113,7 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 	}
 
 	tests, everything := fa.search(im)
-	fa.setNotes(everything)
+	fa.setNotes(im.notes, everything)
 	for id := range tests {
 		testedPkg := util.MapGetOrCreate(testedPkgs, id.pkg, func() *TestedPackage {
 			return &TestedPackage{
@@ -137,13 +137,14 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 // Notes returns what the user should know about the last call of DetermineTests, such as why everything was selected.
 func (fa *FileAnalyzer) Notes() []string { return slices.Clone(fa.notes) }
 
-func (fa *FileAnalyzer) setNotes(everything []string) {
+func (fa *FileAnalyzer) setNotes(notes, everything []string) {
 	const maxReasons = 3
 
 	fa.notes = []string{}
 	if fa.depth > 0 {
 		fa.notes = append(fa.notes, fmt.Sprintf("depth is limited to %d, so affected tests can be missed", fa.depth))
 	}
+	fa.notes = append(fa.notes, slices.Compact(slices.Sorted(slices.Values(notes)))...)
 	reasons := slices.Compact(slices.Sorted(slices.Values(everything)))
 	for i, reason := range reasons {
 		if i == maxReasons {

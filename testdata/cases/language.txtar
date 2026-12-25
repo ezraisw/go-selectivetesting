@@ -1,0 +1,209 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- lib/generic.go --
+package lib
+
+type Number interface{ ~int | ~float64 }
+
+type Doer[T any] interface{ Do(T) string }
+
+type List[T any] struct{ items []T }
+
+type Alias[T any] = List[T]
+
+func (l *List[T]) Add(v T) { l.items = append(l.items, v) }
+-- lib/generic_all.go --
+package lib
+
+import "iter"
+
+func (l *List[T]) All() iter.Seq[T] {
+	return func(yield func(T) bool) {
+		for _, v := range l.items {
+			if !yield(v) {
+				return
+			}
+		}
+	}
+}
+-- lib/sum.go --
+package lib
+
+func Sum[T Number](vs ...T) (s T) {
+	for _, v := range vs {
+		s += v
+	}
+	return s
+}
+-- lib/doer.go --
+package lib
+
+type impl struct{}
+
+func NewDoer() Doer[int] { return impl{} }
+-- lib/doer_do.go --
+package lib
+
+import "strconv"
+
+func (impl) Do(i int) string { return "do" + strconv.Itoa(i) }
+-- lib/embed.go --
+package lib
+
+type Base struct{}
+
+type Outer struct {
+	Mid
+}
+
+type Mid struct{ Base }
+-- lib/embed_m.go --
+package lib
+
+func (Base) Name() string { return "base" }
+-- lib/iota.go --
+package lib
+
+const (
+	A = iota + offset
+	B
+	C
+)
+-- lib/offset.go --
+package lib
+
+const offset = 1
+-- lib/ptr.go --
+package lib
+
+type Conf struct{ N *int }
+
+var Default = Conf{N: new(start)}
+-- lib/start.go --
+package lib
+
+var start = 5
+-- lib/conv.go --
+package lib
+
+type From struct{ X, Y int }
+type To struct{ X, Y int }
+
+func Convert(f From) To { return To(f) }
+-- lib/str.go --
+package lib
+
+import "fmt"
+
+func (t To) String() string { return fmt.Sprintf("%d-%d", t.X, t.Y) }
+-- lib/unexp.go --
+package lib
+
+type hidden interface{ hide() int }
+
+type Secret struct{}
+
+type wrapper struct{ hidden }
+
+func Reveal(v any) int {
+	if h, ok := v.(interface{ hide() int }); ok {
+		return h.hide()
+	}
+	return 0
+}
+-- lib/unexp_m.go --
+package lib
+
+func (Secret) hide() int { return 7 }
+-- use/use.go --
+package use
+
+import . "example.com/m/lib"
+
+type Local struct{ Outer }
+
+func Names() string { return Local{}.Name() }
+
+var Method = Outer.Name
+
+func Bound() func() string { return Outer{}.Name }
+-- use/use_test.go --
+package use_test
+
+import (
+	"fmt"
+	"testing"
+
+	"example.com/m/lib"
+	"example.com/m/use"
+)
+
+func check(t *testing.T, got, want any) {
+	t.Helper()
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatal(got, want)
+	}
+}
+
+func TestAll(t *testing.T) {
+	var l lib.Alias[int]
+	l.Add(3)
+	n := 0
+	for v := range l.All() {
+		n += v
+	}
+	check(t, n, 3)
+}
+
+func TestSum(t *testing.T)     { check(t, lib.Sum(1, 2), 3) }
+func TestDo(t *testing.T)      { check(t, lib.NewDoer().Do(1), "do1") }
+func TestName(t *testing.T)    { check(t, use.Names(), "base") }
+func TestMethod(t *testing.T)  { check(t, use.Method(lib.Outer{}), "base") }
+func TestBound(t *testing.T)   { check(t, use.Bound()(), "base") }
+func TestIota(t *testing.T)    { check(t, lib.C, 3) }
+func TestNew(t *testing.T)     { check(t, *lib.Default.N, 5) }
+func TestConvert(t *testing.T) { check(t, lib.Convert(lib.From{1, 2}), "1-2") }
+func TestReveal(t *testing.T)  { check(t, lib.Reveal(lib.Secret{}), 7) }
+func TestNothing(t *testing.T) {}
+-- @all/lib/generic_all.go --
+package lib
+
+import "iter"
+
+func (l *List[T]) All() iter.Seq[T] {
+	return func(yield func(T) bool) {}
+}
+-- @sum/lib/sum.go --
+package lib
+
+func Sum[T Number](vs ...T) (s T) { return s }
+-- @do/lib/doer_do.go --
+package lib
+
+func (impl) Do(i int) string { return "x" }
+-- @embed/lib/embed_m.go --
+package lib
+
+func (Base) Name() string { return "changed" }
+-- @shadow/lib/mid_m.go --
+package lib
+
+func (Mid) Name() string { return "mid" }
+-- @iota/lib/offset.go --
+package lib
+
+const offset = 2
+-- @new/lib/start.go --
+package lib
+
+var start = 6
+-- @stringer/lib/str.go --
+package lib
+
+func (t To) String() string { return "changed" }
+-- @hidden/lib/unexp_m.go --
+package lib
+
+func (Secret) hide() int { return 8 }

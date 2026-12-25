@@ -1,0 +1,81 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- reg/reg.go --
+package reg
+
+var names = map[string]bool{}
+
+func Add(name string) bool { names[name] = true; return true }
+
+func Has(name string) bool { return names[name] }
+-- p/reg.go --
+package p
+
+import "example.com/m/reg"
+
+var registered = reg.Add("p")
+-- p/other.go --
+package p
+
+func Other() {}
+-- p/doc.go --
+package p
+-- q/q_test.go --
+package q
+
+import (
+	"testing"
+
+	_ "example.com/m/p"
+	"example.com/m/reg"
+)
+
+func TestRegistered(t *testing.T) {
+	if !reg.Has("p") {
+		t.Fatal("p is not registered")
+	}
+}
+-- q/two_test.go --
+package q
+
+import (
+	"testing"
+
+	"example.com/m/reg"
+)
+
+func TestNotExtra(t *testing.T) {
+	if reg.Has("extra") {
+		t.Fatal("extra is registered")
+	}
+}
+-- @stopsrunning/p/reg.go --
+package p
+
+var registered = false
+-- @newinit/p/doc.go --
+package p
+
+import "example.com/m/reg"
+
+func init() { reg.Add("extra") }
+-- @newvar/p/doc.go --
+package p
+
+import "example.com/m/reg"
+
+var _ = reg.Add("extra")
+-- @deletedinit/p/reg.go --
+DELETE
+-- @method/p/doc.go --
+package p
+
+import "example.com/m/reg"
+
+type T struct{}
+
+func (T) add() bool { return reg.Add("extra") }
+
+var _ = [...]bool{T{}.add()}

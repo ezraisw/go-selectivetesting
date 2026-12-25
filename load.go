@@ -26,6 +26,7 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 		Mode: packages.NeedCompiledGoFiles |
 			packages.NeedDeps |
 			packages.NeedEmbedFiles | // Reports patterns that match no file as errors.
+			packages.NeedEmbedPatterns |
 			packages.NeedFiles |
 			packages.NeedForTest |
 			packages.NeedImports |
@@ -42,25 +43,23 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 	}
 
 	l := &loaded{
+		dir:       moduleFolder(fa.moduleDir),
 		byPath:    make(map[string][]*packages.Package),
 		importers: make(map[*packages.Package][]*packages.Package),
 	}
+	isRoot := util.SetFrom(roots)
 	for _, pkg := range roots {
-		if isTestBinary(pkg) {
-			continue
-		}
-		l.roots = append(l.roots, pkg)
-		if l.dir == "" && pkg.Module != nil {
-			l.dir = pkg.Module.Dir
+		if !isTestBinary(pkg) {
+			l.roots = append(l.roots, pkg)
 		}
 	}
 
-	// Follow the packages of the module, also those that match no pattern, and every other package that depends on one
-	// of them. A plugin in a second module can link two packages of this one, for example.
+	// Follow the packages that match a pattern, all others whose files are part of a local module, and every package that
+	// depends on one of them.
 	inGraph := util.NewSet[*packages.Package]()
 	packages.Visit(roots, nil, func(pkg *packages.Package) {
 		l.byPath[pkg.PkgPath] = append(l.byPath[pkg.PkgPath], pkg)
-		follow := fa.inModule(l, pkg)
+		follow := isRoot.Has(pkg) || inLocalModule(pkg) || pkg.Module == nil && util.IsSubPackage(fa.basePkg, pkg.PkgPath)
 		for _, imported := range pkg.Imports {
 			l.importers[imported] = append(l.importers[imported], pkg)
 			follow = follow || inGraph.Has(imported)
@@ -77,14 +76,35 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 	return l, nil
 }
 
-// inModule reports whether pkg belongs to the module that is analyzed. Its import path alone doesn't tell, because
-// example.com/m/sub can be another module than example.com/m.
-func (fa *FileAnalyzer) inModule(l *loaded, pkg *packages.Package) bool {
-	if pkg.Module != nil && l.dir != "" {
-		return pkg.Module.Dir == l.dir
+// moduleFolder returns the folder of the module that contains a folder: the closest one with a go.mod, or "" if there is
+// none.
+func moduleFolder(folder string) string {
+	abs, err := filepath.Abs(folder)
+	if err != nil {
+		return ""
 	}
-	return util.IsSubPackage(fa.basePkg, pkg.PkgPath)
+	for current := abs; ; current = filepath.Dir(current) {
+		if exists(filepath.Join(current, "go.mod")) {
+			return current
+		}
+		if current == filepath.Dir(current) {
+			return ""
+		}
+	}
 }
+
+// isLocal reports whether the user can change the files of a package. That is so for the module itself, for others in a
+// workspace or a local replace, and for vendored packages, but not for the standard library and downloaded modules.
+func isLocal(pkg *packages.Package) bool {
+	m := pkg.Module
+	if m == nil {
+		return false
+	}
+	return m.Dir == "" || m.Version == "" || m.Replace != nil && m.Replace.Version == ""
+}
+
+// inLocalModule reports whether a package is local, but not vendored. A vendored package has a module without a folder.
+func inLocalModule(pkg *packages.Package) bool { return isLocal(pkg) && pkg.Module.Dir != "" }
 
 // packageErrors returns the errors found in the given packages. Usages in code that does not compile may be missing,
 // which would silently leave out tests.

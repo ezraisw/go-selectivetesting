@@ -1,0 +1,25 @@
+link: p/testdata ../shared/testdata
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- shared/testdata/x.txt --
+one
+-- shared/s.go --
+package shared
+-- p/p_test.go --
+package p
+
+import (
+	"os"
+	"testing"
+)
+
+func TestData(t *testing.T) {
+	b, _ := os.ReadFile("testdata/x.txt")
+	if string(b) != "one\n" {
+		t.Fatal(string(b))
+	}
+}
+-- @data/shared/testdata/x.txt --
+two

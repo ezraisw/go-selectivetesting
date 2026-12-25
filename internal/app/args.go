@@ -71,7 +71,10 @@ func forAnalyzer(cfg config, inputPaths []string) (string, []string, []selective
 
 	absInputPaths := make([]string, 0, len(inputPaths))
 	for _, input := range inputPaths {
-		absInput := filepath.Join(inputBasePath, input)
+		absInput := input
+		if !filepath.IsAbs(input) {
+			absInput = filepath.Join(inputBasePath, input)
+		}
 		absInputPaths = append(absInputPaths, absInput)
 
 		_, err := os.Stat(absInput)

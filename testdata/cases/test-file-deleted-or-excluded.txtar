@@ -1,0 +1,64 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- base/base.go --
+package base
+
+type ID int
+
+func New() ID { return 1 }
+-- base/base_test.go --
+package base
+
+import "testing"
+
+func TestNew(t *testing.T) {}
+-- base/old_test.go --
+package base
+
+import "testing"
+
+func TestOld(t *testing.T) {}
+-- base/integration_test.go --
+//go:build integration
+
+package base
+
+import "testing"
+
+func TestIntegration(t *testing.T) {}
+-- user1/u.go --
+package user1
+
+import "example.com/m/base"
+
+func U() base.ID { return base.New() }
+-- user1/u_test.go --
+package user1
+
+import "testing"
+
+func TestU1(t *testing.T) { U() }
+-- user2/u.go --
+package user2
+
+import "example.com/m/base"
+
+func U() base.ID { return base.New() }
+-- user2/u_test.go --
+package user2
+
+import "testing"
+
+func TestU2(t *testing.T) { U() }
+-- @deleted/base/old_test.go --
+DELETE
+-- @tagged/base/integration_test.go --
+//go:build integration
+
+package base
+
+import "testing"
+
+func TestIntegration(t *testing.T) { t.Log("x") }

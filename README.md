@@ -12,7 +12,7 @@ This holds when `-depth` is not limited, for the operating system, architecture 
 - Tests that start another program, or read files outside their own package's `testdata/` without embedding them. `miscUsages` covers these by hand.
 - Tests that depend on source line numbers, or on another test having run first.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
-- Declarations and imports that were removed, and named imports that were added. The new code alone doesn't show them.
+- What a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
 [EXPECTATIONS.md](testdata/playground/EXPECTATIONS.md) shows this on a small shop: which tests each kind of change selects, and why. The tests of this repository check that it is true.
 
@@ -133,19 +133,19 @@ Pass every changed file, not only Go files. All rules that know a file are added
 | Changed file | Selected tests |
 |---|---|
 | Matches `miscUsages` | What the configuration says |
-| Go file | Those that use its declarations, directly or not |
-| Deleted Go file, or one excluded by build constraints | As if everything left in its package changed |
+| Go file, also of a module in a workspace or a local `replace` | Those that use its declarations, directly or not |
+| Deleted Go file, or one excluded by build constraints | As if everything left in its package changed. For a `_test.go` file: all of its package |
 | Embedded with `go:embed` | Those that use the variable |
-| Assembly or C file | All that depend on its package |
-| Go file of a vendored package, or of a module in a workspace or a local `replace` | All that depend on its package |
-| Below a `testdata/` folder | All of the package next to it, or else of all packages below that folder |
-| `go.mod`, `go.sum`, `go.work`, `vendor/modules.txt` | All |
+| Assembly or C file, or any file of a vendored package | All that depend on its package |
+| Below a `testdata/` folder | All of the package next to it. If that has no tests: all that depend on it. If there is no package: all below that folder |
+| `go.mod`, `go.sum`, `go.work`, `vendor/modules.txt`, and the `go.mod` of a local module | All |
+| None of these, in another local module | All that depend on that module |
 | None of these | **All**, with a note on stderr |
 
 If no rule knows a file, it is left out only if it can't matter:
 
-- It is outside the module, or below a folder with its own `go.mod`.
-- It is a Go file of a package that the packages in `-patterns` don't depend on.
+- It belongs to no module that is used.
+- It belongs to a package that the packages in `-patterns` don't depend on.
 - It matches the ignore list: `*.md`, `LICENSE*`, `.gitignore`, `.editorconfig`, `.github/...`, and what you add with `-ignore`. A pattern without a slash matches the file name, one that ends in `/...` matches everything below that folder, and any other matches the path from the module folder.
 
 Input files that no longer exist are treated as deleted, with a warning on stderr.

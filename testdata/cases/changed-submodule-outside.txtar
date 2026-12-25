@@ -1,0 +1,38 @@
+dir: app
+changed: submodule ../libs/rates
+-- app/go.mod --
+module example.com/app
+
+go 1.26
+
+require example.com/rates v0.0.0
+
+replace example.com/rates => ../libs/rates
+-- app/a/a.go --
+package a
+
+import "example.com/rates"
+
+func A() int { return rates.Rate() }
+-- app/a/a_test.go --
+package a
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal(A())
+	}
+}
+-- libs/rates/go.mod --
+module example.com/rates
+
+go 1.26
+-- libs/rates/r.go --
+package rates
+
+func Rate() int { return 1 }
+-- @submodule/libs/rates/r.go --
+package rates
+
+func Rate() int { return 2 }

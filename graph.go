@@ -55,6 +55,9 @@ type graph struct {
 	files map[string][]*decl // By path, in source order.
 	pkgs  map[string][]*decl // By import path of the tested package.
 	spans map[*token.File][]span
+
+	linked map[string][]*decl // The declarations that the go:linkname directives of a file name. They can be in another.
+	debug  map[string]bool    // The files with a go:debug directive.
 }
 
 // span is the piece of a file that a declaration takes up.
@@ -69,6 +72,9 @@ func newGraph(l *loaded) *graph {
 		files: make(map[string][]*decl),
 		pkgs:  make(map[string][]*decl),
 		spans: make(map[*token.File][]span),
+
+		linked: make(map[string][]*decl),
+		debug:  make(map[string]bool),
 	}
 
 	ifaceMethods := make(map[string]util.Set[string]) // The names of all interface methods, by tested package.
@@ -263,12 +269,23 @@ func baseTypeName(expr ast.Expr) string {
 func (g *graph) addDecl(pkg *packages.Package, node ast.Node, name string, names []string) *decl {
 	// Only follow //line comments for generated files, which are the ones the package does not list. That leads from the
 	// output of cgo to the original file. In all others, a generator such as goyacc can have written such comments.
-	pos := g.fset.PositionFor(node.Pos(), false)
+	raw := g.fset.PositionFor(node.Pos(), false)
+	pos := raw
 	if !slices.Contains(pkg.GoFiles, pos.Filename) {
 		pos = g.fset.Position(node.Pos())
-		if !slices.Contains(pkg.GoFiles, pos.Filename) {
-			return nil
+	}
+	if !slices.Contains(pkg.GoFiles, pos.Filename) {
+		// The original file can have such comments too. The first one, which cgo adds, still leads to it.
+		tokenFile := g.fset.File(node.Pos())
+		pos = g.fset.Position(tokenFile.Pos(0))
+		for offset := 0; !slices.Contains(pkg.GoFiles, pos.Filename); offset++ {
+			if offset == tokenFile.LineCount() {
+				return nil
+			}
+			pos = g.fset.Position(tokenFile.LineStart(offset + 1))
 		}
+		// Its place in that file is unknown, so take the one in the generated file. Negative, to not mix them up.
+		pos.Line, pos.Column = raw.Line, -raw.Column
 	}
 
 	id := declID{pos.Filename, pos.Line, pos.Column}

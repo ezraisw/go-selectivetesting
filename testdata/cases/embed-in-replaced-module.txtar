@@ -1,0 +1,70 @@
+dir: app
+-- app/go.mod --
+module example.com/app
+
+go 1.26
+
+require (
+	example.com/in v0.0.0
+	example.com/out v0.0.0
+)
+
+replace example.com/in => ./in
+
+replace example.com/out => ../out
+-- app/a/a.go --
+package a
+
+import (
+	"example.com/in"
+	"example.com/out"
+)
+
+func In() string  { return in.Text }
+func Out() string { return out.Text }
+-- app/a/a_test.go --
+package a
+
+import "testing"
+
+func TestIn(t *testing.T) {
+	if In() != "one\n" {
+		t.Fatal(In())
+	}
+}
+
+func TestOut(t *testing.T) {
+	if Out() != "one\n" {
+		t.Fatal(Out())
+	}
+}
+-- app/in/go.mod --
+module example.com/in
+
+go 1.26
+-- app/in/in.go --
+package in
+
+import _ "embed"
+
+//go:embed text.txt
+var Text string
+-- app/in/text.txt --
+one
+-- out/go.mod --
+module example.com/out
+
+go 1.26
+-- out/out.go --
+package out
+
+import _ "embed"
+
+//go:embed text.txt
+var Text string
+-- out/text.txt --
+one
+-- @inside/app/in/text.txt --
+two
+-- @outside/out/text.txt --
+two

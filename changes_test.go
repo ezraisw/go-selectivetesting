@@ -37,6 +37,15 @@ func loadShop(t *testing.T, dir string, options ...Option) *FileAnalyzer {
 	return fa
 }
 
+// sharedPlayground returns an analyzer with its own options, without loading the playground again. The patterns can't be
+// changed this way.
+func sharedPlayground(t *testing.T, changed []string, options ...Option) *FileAnalyzer {
+	t.Helper()
+	fa := NewFileAnalyzer(playgroundPkg, changed, options...)
+	fa.setLoaded(loadPlayground(t).loaded)
+	return fa
+}
+
 func testOf(pkg, name string) string {
 	return "package " + pkg + "\n\nimport \"testing\"\n\nfunc " + name + "(t *testing.T) {}\n"
 }
@@ -51,12 +60,13 @@ func TestDetermineTests_ChangedFiles(t *testing.T) {
 	}
 	const everything = "*"
 	tests := []struct {
-		name    string
-		files   map[string]string // Added to the playground.
-		prepare func(t *testing.T, dir string)
-		options []Option
-		changed string
-		want    []string // Tests, packages ending in a dot, or everything.
+		name     string
+		files    map[string]string // Added to the playground.
+		prepare  func(t *testing.T, dir string)
+		patterns []string
+		options  []Option
+		changed  string
+		want     []string // Tests, packages ending in a dot, or everything.
 	}{
 		// Go files.
 		{name: "deleted Go file", changed: "shipping/gone.go", want: []string{"shipping."}},
@@ -68,10 +78,10 @@ func TestDetermineTests_ChangedFiles(t *testing.T) {
 			want:    []string{"shipping."},
 		},
 		{
-			name:    "Go file of a package that nothing depends on",
-			options: []Option{WithPatterns("./money")},
-			changed: "shipping/cost.go",
-			want:    nil,
+			name:     "Go file of a package that nothing depends on",
+			patterns: []string{"./money"},
+			changed:  "shipping/cost.go",
+			want:     nil,
 		},
 		{
 			name: "vendored package",
@@ -123,7 +133,14 @@ func TestDetermineTests_ChangedFiles(t *testing.T) {
 		{name: "go.sum", changed: "go.sum", want: []string{everything}},
 		{name: "go.work", changed: "go.work", want: []string{everything}},
 		{name: "go.mod of a local replace", changed: "plugins/go.mod", want: []string{everything}},
-		{name: "other file of another module", changed: "plugins/notes.txt", want: nil},
+		{name: "unknown file of a module that is used", changed: "plugins/notes.txt", want: []string{"shop."}},
+		{name: "ignored file of a module that is used", changed: "plugins/README.md", want: nil},
+		{
+			name:    "file of a module that is not used",
+			files:   map[string]string{"unused/go.mod": "module example.com/unused\n"},
+			changed: "unused/notes.txt",
+			want:    nil,
+		},
 		{name: "file outside the module", changed: "../notes.txt", want: nil},
 
 		// Configuration, and everything else.
@@ -143,11 +160,23 @@ func TestDetermineTests_ChangedFiles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			dir := copyPlayground(t, tt.files)
-			if tt.prepare != nil {
-				tt.prepare(t, dir)
+			var (
+				dir = playgroundPath(t)
+				fa  *FileAnalyzer
+			)
+			if tt.files == nil && tt.prepare == nil && tt.patterns == nil {
+				fa = sharedPlayground(t, nil, tt.options...)
+			} else {
+				dir = copyPlayground(t, tt.files)
+				if tt.prepare != nil {
+					tt.prepare(t, dir)
+				}
+				options := tt.options
+				if tt.patterns != nil {
+					options = append(options, WithPatterns(tt.patterns...))
+				}
+				fa = loadShop(t, dir, options...)
 			}
-			fa := loadShop(t, dir, tt.options...)
 
 			want := make(map[testID]struct{})
 			for _, item := range tt.want {
@@ -266,6 +295,16 @@ func TestNotes(t *testing.T) {
 			changed: []string{"shipping/cost.go"},
 			want:    []string{"depth is limited to 10, so affected tests can be missed"},
 		},
+		{
+			// After a package was renamed, for example.
+			name: "miscUsages that finds nothing",
+			options: []Option{WithMiscUsages(MiscUsage{
+				Regexp: regexp.MustCompile(`config\.yaml$`),
+				UsedBy: []MiscUser{{PkgPath: playgroundPkg + "/renamed", All: true}, {PkgPath: playgroundPkg + "/money", All: true}},
+			})},
+			changed: []string{"config.yaml"},
+			want:    []string{"miscUsages says that config.yaml is used by example.com/shop/renamed, but finds nothing there"},
+		},
 		{name: "known file", changed: []string{"go.mod"}, want: []string{"everything selected: go.mod changed"}},
 		{
 			name:    "unknown file",
@@ -292,10 +331,7 @@ func TestNotes(t *testing.T) {
 			for _, path := range tt.changed {
 				paths = append(paths, playgroundPath(t, path))
 			}
-			fa := NewFileAnalyzer(playgroundPkg, paths, append([]Option{WithModuleDir(playgroundPath(t))}, tt.options...)...)
-			if err := fa.Load(); err != nil {
-				t.Fatal(err)
-			}
+			fa := sharedPlayground(t, paths, tt.options...)
 			fa.DetermineTests()
 			assertEqual(t, "notes", fa.Notes(), tt.want)
 		})

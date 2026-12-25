@@ -1,0 +1,114 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- c/a.go --
+package c
+
+/*
+#include "h.h"
+static int add(int a) { return a + OFFSET; }
+*/
+import "C"
+
+func Add(i int) int { return int(C.add(C.int(i))) + goOffset() }
+-- c/b.go --
+package c
+
+// int mul(int);
+import "C"
+
+type Num struct{ v C.int }
+
+func (n Num) Value() int { return int(C.mul(n.v)) }
+
+func NewNum(i int) interface{ Value() int } { return Num{C.int(i)} }
+-- c/yacc.go --
+package c
+
+// static int id(int a) { return a; }
+import "C"
+
+//line grammar.y:10
+func Parsed() int { return int(C.id(C.int(goOffset2()))) }
+-- c/off.go --
+package c
+
+func goOffset() int { return 0 }
+-- c/off2.go --
+package c
+
+func goOffset2() int { return 1 }
+-- c/h.h --
+#define OFFSET 1
+-- c/mul.c --
+int mul(int a) { return a * 2; }
+-- c/c_test.go --
+package c
+
+import "testing"
+
+func TestAdd(t *testing.T) {
+	if Add(1) != 2 {
+		t.Fatal(Add(1))
+	}
+}
+
+func TestNum(t *testing.T) {
+	if NewNum(2).Value() != 4 {
+		t.Fatal()
+	}
+}
+
+func TestParsed(t *testing.T) {
+	if Parsed() != 1 {
+		t.Fatal(Parsed())
+	}
+}
+-- u/u.go --
+package u
+
+import "example.com/m/c"
+
+func U() int { return c.Add(1) }
+
+func P() int { return c.Parsed() }
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestU(t *testing.T) {
+	if U() != 2 {
+		t.Fatal(U())
+	}
+}
+
+func TestP(t *testing.T) {
+	if P() != 1 {
+		t.Fatal(P())
+	}
+}
+-- @header/c/h.h --
+#define OFFSET 2
+-- @cfile/c/mul.c --
+int mul(int a) { return a * 3; }
+-- @gofile/c/off.go --
+package c
+
+func goOffset() int { return 1 }
+-- @line/c/off2.go --
+package c
+
+func goOffset2() int { return 2 }
+-- @preamble/c/b.go --
+package c
+
+// int mul(int);
+import "C"
+
+type Num struct{ v C.int }
+
+func (n Num) Value() int { return 0 }
+
+func NewNum(i int) interface{ Value() int } { return Num{C.int(i)} }

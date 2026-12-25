@@ -1,0 +1,75 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- spec/spec.go --
+package spec
+
+import "testing"
+
+var specs []func(t *testing.T)
+
+func Describe(name string, f func(t *testing.T)) bool { specs = append(specs, f); return true }
+
+func Run(t *testing.T) {
+	for _, s := range specs {
+		s(t)
+	}
+}
+-- app/app.go --
+package app
+
+func App() int { return 1 }
+-- app/app_test.go --
+package app_test
+
+import (
+	"testing"
+
+	"example.com/m/app"
+	. "example.com/m/spec"
+)
+
+func TestSuite(t *testing.T) { Run(t) }
+
+var _ = Describe("app", func(t *testing.T) {
+	if app.App() != 1 {
+		t.Fatal(app.App())
+	}
+})
+-- testutil/util.go --
+package testutil
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+func Load(name string) string {
+	_, file, _, _ := runtime.Caller(0)
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(file), "testdata", name))
+	return string(b)
+}
+-- testutil/testdata/x.txt --
+one
+-- app/data_test.go --
+package app
+
+import (
+	"testing"
+
+	"example.com/m/testutil"
+)
+
+func TestData(t *testing.T) {
+	if s := testutil.Load("x.txt"); s != "one\n" {
+		t.Fatal(s)
+	}
+}
+-- @spec/app/app.go --
+package app
+
+func App() int { return 2 }
+-- @fixture/testutil/testdata/x.txt --
+two

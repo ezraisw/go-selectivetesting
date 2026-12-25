@@ -111,7 +111,7 @@ func TestCanRunCode(t *testing.T) {
 func TestDetermineTests_LinknamePush(t *testing.T) {
 	t.Parallel()
 	dir := writeModule(t, map[string]string{
-		"go.mod": "module example.com/m\n\ngo 1.22\n\nrequire example.com/ext v0.0.0\n\nreplace example.com/ext => ./ext\n",
+		"go.mod": "module example.com/m\n\ngo 1.22\n\nrequire example.com/ext v1.0.0\n",
 		// impl implements a function that api only declares.
 		"api/api.go":    "package api\n\nfunc provided() int\n\nfunc Use() int { return provided() }\n",
 		"api/empty.s":   "// This file lets the package declare functions without a body.\n",
@@ -122,13 +122,13 @@ func TestDetermineTests_LinknamePush(t *testing.T) {
 		"hook/hook.go": "package hook\n\nimport _ \"unsafe\"\n\n//go:linkname hook time.unknownHook\nfunc hook() {}\n",
 		// This one is only made available.
 		"open/open.go": "package open\n\nimport _ \"unsafe\"\n\n//go:linkname open\nfunc open() {}\n",
-		// A package of another module, which doesn't import this one, pulls a function out of it.
-		"ext/go.mod":       "module example.com/ext\n\ngo 1.22\n",
-		"ext/ext.go":       "package ext\n\nimport _ \"unsafe\"\n\n//go:linkname pulled example.com/m/pulled.pulled\nfunc pulled()\n\nfunc Call() { pulled() }\n",
-		"ext/empty.s":      "// This file lets the package declare functions without a body.\n",
-		"pulled/pulled.go": "package pulled\n\nfunc pulled() {}\n\nfunc other() {}\n",
-		"other/o.go":       "package other\n\nimport \"example.com/ext\"\n\nfunc O() { ext.Call() }\n",
-		"other/o_test.go":  "package other" + emptyTest,
+		// A vendored package, which is not in the graph and doesn't import this module, pulls a function out of it.
+		"vendor/modules.txt":             "# example.com/ext v1.0.0\n## explicit; go 1.22\nexample.com/ext\n",
+		"vendor/example.com/ext/ext.go":  "package ext\n\nimport _ \"unsafe\"\n\n//go:linkname pulled example.com/m/pulled.pulled\nfunc pulled()\n\nfunc Call() { pulled() }\n",
+		"vendor/example.com/ext/empty.s": "// This file lets the package declare functions without a body.\n",
+		"pulled/pulled.go":               "package pulled\n\nfunc pulled() {}\n\nfunc other() {}\n",
+		"other/o.go":                     "package other\n\nimport \"example.com/ext\"\n\nfunc O() { ext.Call() }\n",
+		"other/o_test.go":                "package other" + emptyTest,
 	})
 	fa := loadModule(t, dir)
 	all := []string{tempPkg + "/api.TestUse", tempPkg + "/other.TestIt"}

@@ -1,0 +1,64 @@
+dir: app
+-- go.work --
+go 1.26
+
+use (
+	./app
+	./other
+)
+
+replace example.com/dep v1.0.0 => ./dep1
+
+replace example.com/dep v1.1.0 => ./dep2
+-- app/go.mod --
+module example.com/app
+
+go 1.26
+
+require example.com/dep v1.0.0
+-- app/a/a.go --
+package a
+
+import "example.com/dep"
+
+func A() int { return dep.Dep() }
+-- app/a/a_test.go --
+package a
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal(A())
+	}
+}
+-- other/go.mod --
+module example.com/other
+
+go 1.26
+
+require example.com/dep v1.0.0
+-- other/o.go --
+package other
+-- dep1/go.mod --
+module example.com/dep
+
+go 1.26
+-- dep1/dep.go --
+package dep
+
+func Dep() int { return 1 }
+-- dep2/go.mod --
+module example.com/dep
+
+go 1.26
+-- dep2/dep.go --
+package dep
+
+func Dep() int { return 2 }
+-- @bump/other/go.mod --
+module example.com/other
+
+go 1.26
+
+require example.com/dep v1.1.0

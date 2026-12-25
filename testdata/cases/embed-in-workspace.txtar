@@ -1,0 +1,48 @@
+dir: app
+-- go.work --
+go 1.26
+
+use (
+	./app
+	./db
+)
+-- app/go.mod --
+module example.com/app
+
+go 1.26
+-- app/a/a.go --
+package a
+
+import "example.com/db"
+
+func Schema() string { return db.Schema() }
+-- app/a/a_test.go --
+package a
+
+import "testing"
+
+func TestSchema(t *testing.T) {
+	if Schema() != "create table a;\n" {
+		t.Fatal(Schema())
+	}
+}
+-- db/go.mod --
+module example.com/db
+
+go 1.26
+-- db/db.go --
+package db
+
+import "embed"
+
+//go:embed migrations/*.sql
+var files embed.FS
+
+func Schema() string {
+	b, _ := files.ReadFile("migrations/1.sql")
+	return string(b)
+}
+-- db/migrations/1.sql --
+create table a;
+-- @sql/db/migrations/1.sql --
+create table b;

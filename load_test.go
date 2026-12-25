@@ -51,8 +51,9 @@ func TestLoad_OnlyRebuiltVariant(t *testing.T) {
 	}
 }
 
-// The import path alone doesn't tell whether a package belongs to the module.
-func TestLoad_ModuleBelowModule(t *testing.T) {
+// The graph has every package that the user can change, whether or not it matches a pattern: those of the module, and
+// those of a local replace.
+func TestLoad_PackagesInGraph(t *testing.T) {
 	t.Parallel()
 	dir := writeModule(t, map[string]string{
 		"go.mod":         "module example.com/m\n\ngo 1.22\n\nrequire example.com/m/sub v0.0.0\n\nreplace example.com/m/sub => ./sub\n",
@@ -73,5 +74,5 @@ func TestLoad_ModuleBelowModule(t *testing.T) {
 		}
 	}
 	slices.Sort(paths)
-	assertEqual(t, "packages in the graph", paths, []string{tempPkg, tempPkg + "/inner", tempPkg + "/user"})
+	assertEqual(t, "packages in the graph", paths, []string{tempPkg, tempPkg + "/inner", tempPkg + "/sub", tempPkg + "/user"})
 }

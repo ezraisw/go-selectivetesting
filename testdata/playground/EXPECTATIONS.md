@@ -16,7 +16,7 @@ Exceptions:
 - Tests that start another program, or read files outside their own package's `testdata/` without embedding them. `miscUsages` covers these by hand.
 - Tests that depend on source line numbers, or on another test having run first.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
-- Declarations and imports that were removed, and named imports that were added. The new code alone doesn't show them.
+- What a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
 ## When a file changes
 
@@ -40,7 +40,7 @@ A row marked "known miss" describes what should happen, but doesn't yet. Its che
 | `native/asm/value.go` | `native/asm` | `shipping` | | Assembly calls Go |
 | `native/asm/entry_amd64.s` | `native/asm` | `shipping` | | Assembly file of a package |
 | `rates/rates.go` | `shipping` | `money`, `store` | | Module included through a local `replace` |
-| `plugins/gift/gift.go` | `shop` | `shipping` | | Same |
+| `plugins/gift/gift.go` | `shop.TestGiftPlugin` | `shop.TestVersion`, `shipping` | | Same |
 | `shop.go` | `shop.TestVersion`, `shop.ExampleVersion` | `shipping` | | Helper in an external test package, example |
 | `sku.go` | `shop.FuzzParseSKU` | `shop.TestVersion`, `shipping` | | Fuzz test |
 | `order/mock_test.go` | `order.TestPlaceWithMock` | `store`, `shipping` | | Test files are followed too |

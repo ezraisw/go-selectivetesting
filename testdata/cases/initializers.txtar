@@ -1,0 +1,78 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- k/k.go --
+package k
+
+type Key struct{ A int }
+
+type Shape interface{ Area() int }
+-- k/sq.go --
+package k
+
+type Square struct{ S int }
+
+func (s Square) Area() int { return s.S * s.S }
+-- t/t.go --
+package t
+
+import "example.com/m/k"
+
+var table = map[k.Key]string{{A: 1}: "one"}
+
+var Shapes = map[string]k.Shape{"sq": k.Square{S: 2}}
+
+func Get(i int) string { return table[k.Key{A: i}] }
+
+func Total() (n int) {
+	for _, s := range Shapes {
+		n += s.Area()
+	}
+	return n
+}
+-- t/t_test.go --
+package t
+
+import "testing"
+
+func TestGet(t *testing.T) {
+	if Get(1) != "one" {
+		t.Fatal(Get(1))
+	}
+}
+
+func TestTotal(t *testing.T) {
+	if Total() != 4 {
+		t.Fatal(Total())
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- v/v_test.go --
+package v
+
+import (
+	"testing"
+
+	"example.com/m/t"
+)
+
+func TestV(tt *testing.T) { _ = t.Get }
+-- @unhashable/k/k.go --
+package k
+
+type Key struct {
+	A int
+	B any
+}
+
+type Shape interface{ Area() int }
+
+var _ = map[Key]int{{B: []int{1}}: 1}
+-- @area/k/sq.go --
+package k
+
+type Square struct{ S int }
+
+func (s Square) Area() int { return s.S }

@@ -1,0 +1,40 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- a/a.go --
+package a
+
+func one() int { return 1 }
+func two() int { return 2 }
+-- b/b.go --
+package b
+
+import _ "example.com/m/a"
+
+func pulled() int
+
+func Pull() int { return pulled() }
+-- b/link.go --
+package b
+
+import _ "unsafe"
+
+//go:linkname pulled example.com/m/a.one
+-- b/empty.s --
+-- b/b_test.go --
+package b
+
+import "testing"
+
+func TestPull(t *testing.T) {
+	if Pull() != 1 {
+		t.Fatal(Pull())
+	}
+}
+-- @directive/b/link.go --
+package b
+
+import _ "unsafe"
+
+//go:linkname pulled example.com/m/a.two

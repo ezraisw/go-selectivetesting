@@ -1,0 +1,26 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+import _ "embed"
+
+//go:embed help.md
+
+var Help string
+-- p/help.md --
+one
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestHelp(t *testing.T) {
+	if Help != "one\n" {
+		t.Fatal(Help)
+	}
+}
+-- @blankline/p/help.md --
+two

@@ -220,6 +220,18 @@ func TestCLI_EverythingSelected(t *testing.T) {
 	}
 }
 
+func TestCLI_AbsolutePath(t *testing.T) {
+	path, err := filepath.Abs(filepath.Join("..", "..", "testdata", "demo", "chain", "leaf.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := runJSON(t, "-patterns=./chainext", path)
+	want := map[string]string{"default:example.com/demo/chainext": "^TestUseLeaf$"}
+	if got := res.runRegexes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("run regexes = %v, want %v", got, want)
+	}
+}
+
 func TestCLI_Ignore(t *testing.T) {
 	t.Run("flag", func(t *testing.T) {
 		res := runJSON(t, "-patterns=./chain", "-ignore=*.yaml, docs/...", "docs/x.txt", "a.yaml")

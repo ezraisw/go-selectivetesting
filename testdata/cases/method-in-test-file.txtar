@@ -1,0 +1,56 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- store/store.go --
+package store
+
+type Store struct{ n int }
+
+func New() *Store { return &Store{} }
+
+func (s *Store) N() int { return s.n }
+-- store/export_test.go --
+package store
+
+func (s *Store) SetN(n int) { s.n = n }
+-- store/store_test.go --
+package store
+
+import "testing"
+
+func TestN(t *testing.T) {
+	s := New()
+	s.SetN(1)
+	if s.N() != 1 {
+		t.Fatal(s.N())
+	}
+}
+-- user1/u.go --
+package user1
+
+import "example.com/m/store"
+
+func U() int { return store.New().N() }
+-- user1/u_test.go --
+package user1
+
+import "testing"
+
+func TestU1(t *testing.T) { U() }
+-- user2/u.go --
+package user2
+
+import "example.com/m/store"
+
+func U() int { return store.New().N() }
+-- user2/u_test.go --
+package user2
+
+import "testing"
+
+func TestU2(t *testing.T) { U() }
+-- @exporttest/store/export_test.go --
+package store
+
+func (s *Store) SetN(n int) { s.n = n + 1 }

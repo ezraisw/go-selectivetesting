@@ -1,0 +1,146 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- lib/set.go --
+package lib
+
+type Set[T comparable] map[T]struct{}
+
+type Named interface{ Name() string }
+
+type Pointer[T any] interface {
+	*T
+	Reset()
+}
+
+func Make[T any, P Pointer[T]]() *T {
+	v := new(T)
+	P(v).Reset()
+	return v
+}
+
+type Handler func() string
+
+func (h Handler) Serve() string { return prefix() + h() }
+
+type Server struct{ Handler Handler }
+
+func Run(s interface{ Serve() string }) string { return s.Serve() }
+
+type Tree[T any] struct {
+	Left *Tree[T]
+	Val  T
+}
+
+type IntTree = Tree[int]
+-- lib/prefix.go --
+package lib
+
+func prefix() string { return "p" }
+-- lib/tree.go --
+package lib
+
+import "fmt"
+
+func (t *Tree[T]) String() string { return fmt.Sprint(t.Val) }
+-- conf/conf.go --
+package conf
+
+type Conf struct{ N int }
+-- conf/reset.go --
+package conf
+
+func (c *Conf) Reset() { c.N = 5 }
+-- conf/json.go --
+package conf
+
+func (c Conf) MarshalText() ([]byte, error) { return []byte("conf"), nil }
+-- hold/hold.go --
+package hold
+
+import (
+	"example.com/m/conf"
+	"example.com/m/lib"
+)
+
+type holder struct {
+	items []conf.Conf
+	tree  lib.IntTree
+}
+
+var H = &holder{items: []conf.Conf{{N: 1}}}
+
+func Items() any { return H.items }
+
+func Tree() any { return &H.tree }
+
+func Made() int { return lib.Make[conf.Conf]().N }
+
+var state = struct{ mode string }{"a"}
+
+func SetMode(m string) { state.mode = normal(m) }
+
+func Mode() string { return state.mode }
+-- hold/normal.go --
+package hold
+
+func normal(m string) string { return m }
+-- hold/hold_test.go --
+package hold_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"example.com/m/hold"
+	"example.com/m/lib"
+)
+
+func check(t *testing.T, got, want any) {
+	t.Helper()
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatal(got, want)
+	}
+}
+
+func TestJSON(t *testing.T) {
+	b, _ := json.Marshal(hold.Items())
+	check(t, string(b), `["conf"]`)
+}
+func TestMade(t *testing.T) { check(t, hold.Made(), 5) }
+func TestTree(t *testing.T) { check(t, hold.Tree(), "0") }
+func TestServe(t *testing.T) {
+	s := lib.Server{Handler: func() string { return "x" }}
+	check(t, lib.Run(s.Handler), "px")
+}
+func TestMode(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{{"b", "b"}} {
+		t.Run(tt.in, func(t *testing.T) {
+			hold.SetMode(tt.in)
+			check(t, hold.Mode(), tt.want)
+		})
+	}
+}
+func TestNothing(t *testing.T) {}
+-- @reset/conf/reset.go --
+package conf
+
+func (c *Conf) Reset() { c.N = 6 }
+-- @text/conf/json.go --
+package conf
+
+func (c Conf) MarshalText() ([]byte, error) { return []byte("changed"), nil }
+-- @prefix/lib/prefix.go --
+package lib
+
+func prefix() string { return "q" }
+-- @tree/lib/tree.go --
+package lib
+
+func (t *Tree[T]) String() string { return "changed" }
+-- @normal/hold/normal.go --
+package hold
+
+func normal(m string) string { return "z" }

@@ -1,0 +1,50 @@
+dir: .
+args: -patterns=./tools/...,./...
+pkgs: ./... ./tools/...
+-- go.work --
+go 1.26
+
+use (
+	.
+	./tools
+)
+-- go.mod --
+module example.com/app
+
+go 1.26
+-- a/a.go --
+package a
+
+func A() int { return 1 }
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal(A())
+	}
+}
+-- tools/go.mod --
+module example.com/app/tools
+
+go 1.26
+-- tools/gen/gen.go --
+package gen
+
+func Gen() int { return 1 }
+-- tools/gen/gen_test.go --
+package gen
+
+import "testing"
+
+func TestGen(t *testing.T) {
+	if Gen() != 1 {
+		t.Fatal(Gen())
+	}
+}
+-- @app/a/a.go --
+package a
+
+func A() int { return 2 }

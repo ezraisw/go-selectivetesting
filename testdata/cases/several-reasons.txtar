@@ -1,0 +1,51 @@
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- a/a.go --
+package a
+
+import _ "unsafe"
+
+func shared() {}
+
+//go:linkname one time.unknownOne
+func one() { shared() }
+-- b/b.go --
+package a
+
+import _ "unsafe"
+
+func shared() {}
+
+//go:linkname two time.unknownTwo
+func two() { shared() }
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func TestA(t *testing.T) {}
+-- @both/a/a.go --
+package a
+
+import _ "unsafe"
+
+func shared() {}
+
+//go:linkname one time.unknownOne
+func one() { shared() }
+
+//go:linkname three time.unknownThree
+func three() { shared() }
+-- @both/b/b.go --
+package a
+
+import _ "unsafe"
+
+func shared() {}
+
+//go:linkname two time.unknownTwo
+func two() { shared() }
+
+func other() {}
