@@ -1,0 +1,543 @@
+package selectivetesting
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ezraisw/go-selectivetesting/internal/util"
+)
+
+const (
+	playgroundPkg   = "example.com/shop"
+	knownMissesFile = "known_misses.txt"
+)
+
+// playgroundModules are the folders of the modules in the playground, by module path.
+var playgroundModules = map[string]string{
+	playgroundPkg:             "",
+	"example.com/shopplugins": "plugins/",
+	"example.com/rates":       "rates/",
+}
+
+var update = flag.Bool("update", false, "rewrite known_misses.txt of the playground")
+
+type testID struct{ pkg, name string }
+
+func (id testID) String() string { return id.pkg + "." + id.name }
+
+func playgroundPath(t *testing.T, elems ...string) string {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join(append([]string{"testdata", "playground"}, elems...)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func newPlayground(dir string) (*FileAnalyzer, error) {
+	fa := NewFileAnalyzer(playgroundPkg, nil, WithModuleDir(dir))
+	return fa, fa.Load()
+}
+
+var (
+	playgroundOnce sync.Once
+	playgroundFA   *FileAnalyzer
+	playgroundErr  error
+
+	// Guards the changed files of an analyzer, which selectFiles sets.
+	selectMut sync.Mutex
+)
+
+// loadPlayground returns an analyzer with default options, loaded once per test run.
+func loadPlayground(t *testing.T) *FileAnalyzer {
+	t.Helper()
+	dir := playgroundPath(t)
+	playgroundOnce.Do(func() { playgroundFA, playgroundErr = newPlayground(dir) })
+	if playgroundErr != nil {
+		t.Fatalf("loading the playground: %v", playgroundErr)
+	}
+	return playgroundFA
+}
+
+// selectFiles returns the tests selected for changed files, given relative to the playground.
+func selectFiles(t *testing.T, fa *FileAnalyzer, paths ...string) map[testID]struct{} {
+	t.Helper()
+	selectMut.Lock()
+	defer selectMut.Unlock()
+
+	fa.notableFileNames = util.NewSet[string]()
+	for _, path := range paths {
+		fa.notableFileNames.Add(playgroundPath(t, filepath.FromSlash(path)))
+	}
+
+	testedPkgs, _ := fa.DetermineTests()
+	selected := make(map[testID]struct{})
+	for pkg, testedPkg := range testedPkgs {
+		names := testedPkg.Names
+		if names.Has("*") {
+			names = fa.pkgTestUniqNames[pkg]
+		}
+		for name := range names {
+			selected[testID{pkg, name}] = struct{}{}
+		}
+	}
+	return selected
+}
+
+// goInPlayground runs a go command in the playground and returns its standard output.
+func goInPlayground(t *testing.T, args ...string) []byte {
+	t.Helper()
+	cmd := exec.Command("go", args...)
+	cmd.Dir = playgroundPath(t)
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, exitErr.Stderr)
+		}
+		t.Fatalf("go %s: %v", strings.Join(args, " "), err)
+	}
+	return out
+}
+
+func isTestName(name string) bool {
+	return strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Fuzz") || strings.HasPrefix(name, "Example")
+}
+
+// allTests returns everything that go test runs in the playground by default.
+func allTests(t *testing.T) map[testID]struct{} {
+	t.Helper()
+	all := make(map[testID]struct{})
+	var names []string
+	scanner := bufio.NewScanner(bytes.NewReader(goInPlayground(t, "test", "-list", ".", "./...")))
+	for scanner.Scan() {
+		// The names of a package come before its "ok" line.
+		fields := strings.Fields(scanner.Text())
+		switch {
+		case len(fields) >= 2 && fields[0] == "ok":
+			for _, name := range names {
+				all[testID{fields[1], name}] = struct{}{}
+			}
+			names = nil
+		case len(fields) == 1 && isTestName(fields[0]):
+			names = append(names, fields[0])
+		}
+	}
+	if len(all) == 0 {
+		t.Fatal("go test -list found no tests in the playground")
+	}
+	return all
+}
+
+type expectation struct {
+	change               string
+	must, mustNot        map[testID]struct{}
+	knownMiss, noneAtAll bool
+}
+
+var codeSpan = regexp.MustCompile("`([^`]+)`")
+
+// parseCell returns the tests that a cell of the table stands for.
+func parseCell(t *testing.T, cell string, all map[testID]struct{}) map[testID]struct{} {
+	t.Helper()
+	tests := make(map[testID]struct{})
+	for _, match := range codeSpan.FindAllStringSubmatch(cell, -1) {
+		pkg, name := match[1], ""
+		if i := strings.LastIndex(pkg, "."); i >= 0 {
+			pkg, name = pkg[:i], pkg[i+1:]
+		}
+		pkgPath := playgroundPkg + "/" + pkg
+		if pkg == "shop" {
+			pkgPath = playgroundPkg
+		}
+
+		found := false
+		for id := range all {
+			if match[1] == "*" || id.pkg == pkgPath && (name == "" || id.name == name) {
+				tests[id] = struct{}{}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s in the table names no test", match[0])
+		}
+	}
+	return tests
+}
+
+// runsHere reports whether the package of a changed file is built on this platform.
+func runsHere(t *testing.T, change string) bool {
+	t.Helper()
+	switch {
+	case strings.HasPrefix(change, "native/c/"):
+		return strings.TrimSpace(string(goInPlayground(t, "env", "CGO_ENABLED"))) == "1"
+	case strings.HasPrefix(change, "native/asm/"):
+		return runtime.GOARCH == "amd64"
+	}
+	return true
+}
+
+// expectations reads the table of EXPECTATIONS.md, without the rows that don't apply to this platform.
+func expectations(t *testing.T, all map[testID]struct{}) []expectation {
+	t.Helper()
+	data, err := os.ReadFile(playgroundPath(t, "EXPECTATIONS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var rows []expectation
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "| `") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "| "), "|")
+		// An empty last cell would be trimmed away, but every row has a reason.
+		if len(cells) != 5 {
+			t.Fatalf("row has %d cells, want 5: %s", len(cells), line)
+		}
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+
+		row := expectation{change: strings.Trim(cells[0], "`"), noneAtAll: cells[1] == "nothing"}
+		if _, err := os.Stat(playgroundPath(t, row.change)); err != nil {
+			t.Errorf("the table names a missing file: %v", err)
+		}
+		switch cells[3] {
+		case "":
+		case "known miss":
+			row.knownMiss = true
+		default:
+			t.Errorf("%s: unknown status %q", row.change, cells[3])
+		}
+		if !runsHere(t, row.change) {
+			continue
+		}
+		row.must, row.mustNot = parseCell(t, cells[1], all), parseCell(t, cells[2], all)
+		if len(row.must) == 0 && !row.noneAtAll {
+			t.Errorf("%s: the row selects no test, write \"nothing\" if that is meant", row.change)
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		t.Fatal("EXPECTATIONS.md has no table")
+	}
+	return rows
+}
+
+func sortedIDs(ids map[testID]struct{}) []string {
+	names := make([]string, 0, len(ids))
+	for id := range ids {
+		names = append(names, id.String())
+	}
+	sort.Strings(names)
+	return names
+}
+
+func TestPlayground_Table(t *testing.T) {
+	t.Parallel()
+	fa := loadPlayground(t)
+	for _, row := range expectations(t, allTests(t)) {
+		t.Run(row.change, func(t *testing.T) {
+			selected := selectFiles(t, fa, row.change)
+
+			missed := make(map[testID]struct{})
+			for id := range row.must {
+				if _, ok := selected[id]; !ok {
+					missed[id] = struct{}{}
+				}
+			}
+			switch {
+			case row.knownMiss && len(missed) == 0:
+				t.Errorf("remove the mark: %s", row.change)
+			case !row.knownMiss && len(missed) > 0:
+				t.Errorf("missed %v", sortedIDs(missed))
+			}
+
+			wrong := make(map[testID]struct{})
+			for id := range row.mustNot {
+				if _, ok := selected[id]; ok {
+					wrong[id] = struct{}{}
+				}
+			}
+			if len(wrong) > 0 {
+				t.Errorf("selected without need: %v", sortedIDs(wrong))
+			}
+		})
+	}
+}
+
+// coveredBlock is the start of a piece of code, in a file relative to the playground.
+type coveredBlock struct {
+	file string
+	line int
+}
+
+// coverage runs every test of the playground alone, and returns the tests that ran each piece of code.
+func coverage(t *testing.T, all map[testID]struct{}) map[coveredBlock]map[testID]struct{} {
+	t.Helper()
+	testsOf := make(map[string][]string)
+	for id := range all {
+		testsOf[id.pkg] = append(testsOf[id.pkg], id.name)
+	}
+
+	var (
+		wg       sync.WaitGroup
+		mut      sync.Mutex
+		failures []string
+		tmp      = t.TempDir()
+		slots    = make(chan struct{}, runtime.GOMAXPROCS(0))
+		covered  = make(map[coveredBlock]map[testID]struct{})
+	)
+	run := func(dir, name string, args ...string) error {
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return nil
+	}
+	n := 0
+	for pkg, names := range testsOf {
+		n++
+		prefix := filepath.Join(tmp, strconv.Itoa(n))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+
+			fail := func(err error) {
+				mut.Lock()
+				defer mut.Unlock()
+				failures = append(failures, err.Error())
+			}
+			binary := prefix + ".test"
+			if err := run(playgroundPath(t), "go", "test", "-c", "-cover", "-coverpkg=./...,example.com/shopplugins/...,example.com/rates/...", "-o", binary, pkg); err != nil {
+				fail(err)
+				return
+			}
+			for _, name := range names {
+				profile := prefix + "." + name + ".out"
+				dir := playgroundPath(t, strings.TrimPrefix(strings.TrimPrefix(pkg, playgroundPkg), "/"))
+				if err := run(dir, binary, "-test.run", "^"+name+"$", "-test.coverprofile", profile); err != nil {
+					fail(err)
+					continue
+				}
+				blocks, err := readProfile(profile)
+				if err != nil {
+					fail(err)
+					continue
+				}
+				mut.Lock()
+				for _, block := range blocks {
+					util.MapGetOrCreate(covered, block, func() map[testID]struct{} { return make(map[testID]struct{}) })[testID{pkg, name}] = struct{}{}
+				}
+				mut.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(failures) > 0 {
+		t.Fatal(strings.Join(failures, "\n"))
+	}
+	return covered
+}
+
+// readProfile returns the blocks that ran at least once, from lines such as "example.com/shop/money/amount.go:5.39,5.71 1 1".
+func readProfile(path string) ([]coveredBlock, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var blocks []coveredBlock
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" || strings.HasPrefix(line, "mode:") || strings.HasSuffix(line, " 0") {
+			continue
+		}
+		file, position, ok := strings.Cut(line, ":")
+		if !ok {
+			return nil, fmt.Errorf("unexpected line in %s: %s", path, line)
+		}
+		start, err := strconv.Atoi(position[:strings.Index(position, ".")])
+		if err != nil {
+			return nil, fmt.Errorf("unexpected line in %s: %s", path, line)
+		}
+		found := false
+		for module, dir := range playgroundModules {
+			if rest, ok := strings.CutPrefix(file, module+"/"); ok {
+				blocks = append(blocks, coveredBlock{dir + rest, start})
+				found = true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("%s belongs to no module of the playground", file)
+		}
+	}
+	return blocks, nil
+}
+
+// TestPlayground_Coverage checks the minimum: a test that runs code of a changed file must be selected.
+func TestPlayground_Coverage(t *testing.T) {
+	t.Parallel()
+	fa := loadPlayground(t)
+
+	ranFile := make(map[string]map[testID]struct{})
+	for block, tests := range coverage(t, allTests(t)) {
+		for id := range tests {
+			util.MapGetOrCreate(ranFile, block.file, func() map[testID]struct{} { return make(map[testID]struct{}) })[id] = struct{}{}
+		}
+	}
+
+	missed := make(map[string]struct{})
+	for file, tests := range ranFile {
+		selected := selectFiles(t, fa, file)
+		for id := range tests {
+			if _, ok := selected[id]; !ok {
+				missed[fmt.Sprintf("%s -> %s", file, id)] = struct{}{}
+			}
+		}
+	}
+	compareKnownMisses(t, missed)
+}
+
+func compareKnownMisses(t *testing.T, missed map[string]struct{}) {
+	t.Helper()
+	path := playgroundPath(t, knownMissesFile)
+	if *update {
+		lines := make([]string, 0, len(missed))
+		for line := range missed {
+			lines = append(lines, line+"\n")
+		}
+		sort.Strings(lines)
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := make(map[string]struct{})
+	for _, line := range strings.Split(string(data), "\n") {
+		// Other platforms leave out some packages.
+		if line != "" && runsHere(t, line) {
+			known[line] = struct{}{}
+		}
+	}
+	for line := range missed {
+		if _, ok := known[line]; !ok {
+			t.Errorf("new miss: %s", line)
+		}
+	}
+	for line := range known {
+		if _, ok := missed[line]; !ok {
+			t.Errorf("fixed, run with -update: %s", line)
+		}
+	}
+}
+
+type listedPackage struct {
+	Dir, ImportPath   string
+	GoFiles, CgoFiles []string
+	Deps              []string
+	Module            *struct{ Path string }
+}
+
+// TestPlayground_Imports checks the maximum: a test can only be affected if its test binary contains the changed package.
+func TestPlayground_Imports(t *testing.T) {
+	t.Parallel()
+	fa := loadPlayground(t)
+
+	packageOf := make(map[string]string)               // By file, relative to the playground.
+	dependents := make(map[string]map[string]struct{}) // By import path, the tested packages.
+	decoder := json.NewDecoder(bytes.NewReader(goInPlayground(t, "list", "-test", "-deps", "-json=Dir,ImportPath,GoFiles,CgoFiles,Deps,Module", "./...")))
+	for {
+		var pkg listedPackage
+		if err := decoder.Decode(&pkg); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if pkg.Module == nil {
+			continue // Standard library.
+		}
+		if tested, ok := strings.CutSuffix(pkg.ImportPath, ".test"); ok {
+			for _, dep := range pkg.Deps {
+				// A package that is built for one test only is listed as "path [tested.test]".
+				dep, _, _ = strings.Cut(dep, " ")
+				util.MapGetOrCreate(dependents, dep, func() map[string]struct{} { return make(map[string]struct{}) })[tested] = struct{}{}
+			}
+			continue
+		}
+		if strings.Contains(pkg.ImportPath, " ") {
+			continue
+		}
+		for _, file := range append(pkg.GoFiles, pkg.CgoFiles...) {
+			rel, err := filepath.Rel(playgroundPath(t), filepath.Join(pkg.Dir, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			packageOf[filepath.ToSlash(rel)] = pkg.ImportPath
+		}
+	}
+	if len(packageOf) == 0 {
+		t.Fatal("go list found no files in the playground")
+	}
+
+	for file, pkg := range packageOf {
+		for id := range selectFiles(t, fa, file) {
+			if _, ok := dependents[pkg][id.pkg]; !ok {
+				t.Errorf("%s selects %s, which does not depend on %s", file, id, pkg)
+			}
+		}
+	}
+}
+
+func TestPlayground_Repeatable(t *testing.T) {
+	t.Parallel()
+	dir := playgroundPath(t)
+	rows := expectations(t, allTests(t))
+
+	results := make([]string, 5)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fa, err := newPlayground(dir)
+			if err != nil {
+				t.Errorf("loading the playground: %v", err)
+				return
+			}
+			var result strings.Builder
+			for _, row := range rows {
+				fmt.Fprintln(&result, row.change, sortedIDs(selectFiles(t, fa, row.change)))
+			}
+			results[i] = result.String()
+		}()
+	}
+	wg.Wait()
+	for i, result := range results {
+		if result != results[0] {
+			t.Errorf("load %d selects something else:\n%s\nthan the first:\n%s", i+1, result, results[0])
+		}
+	}
+}

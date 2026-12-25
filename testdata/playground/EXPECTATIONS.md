@@ -1,0 +1,49 @@
+# What to expect
+
+This shop shows which tests a change selects. The table below is read by `playground_test.go`, so it can't go out of date.
+
+## The contract
+
+> If a change can affect the result of a test, that test is selected. Selecting an unaffected test is allowed. Missing an affected one is a bug.
+
+"Test" means whatever `go test` runs by default: `Test*`, `Fuzz*` (with its seed inputs) and `Example*` functions with an expected output.
+
+The contract holds when `depth` is unlimited, for the operating system, architecture and build flags used in the analysis.
+
+Exceptions:
+
+- Anything outside the module's files: databases, network services, environment variables.
+- Tests that start another program, or read files outside their own package's `testdata/` without embedding them. `miscUsages` covers these by hand.
+- Tests that depend on source line numbers, or on another test having run first.
+- Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
+- Declarations and imports that were removed, and named imports that were added. The new code alone doesn't show them.
+
+## When a file changes
+
+In a cell, `store` means every test of that package, `store.TestSave` one test, `*` every test, and "nothing" none. The root package is `shop`.
+
+A row marked "known miss" describes what should happen, but doesn't yet. Its check fails once it works, so the mark has to be removed. `known_misses.txt` lists what the coverage check still misses. It is written by `go test -run TestPlayground_Coverage . -update`, and may only get shorter.
+
+| Change | Must select | Must not select | Status | Why |
+|---|---|---|---|---|
+| `money/limits.go` | `money.TestMaxCents`, `money.TestPriceAlias` | `shipping` | | Constants and aliases are followed by name |
+| `money/json.go` | `httpapi.TestGetOrder` | `shipping`, `cache` | known miss | `encoding/json` calls `MarshalJSON` |
+| `money/amount.go` | `money.TestAdd`, `shop.TestGiftPlugin` | `shipping` | known miss | The plugin module uses `money` |
+| `cache/get.go` | `cache.TestGet`, `store.TestSave`, `order.TestServiceSuite` | `money`, `shipping` | known miss | Methods of generic types |
+| `store/memory.go` | `store`, `httpapi.TestGetOrder`, `order.TestServiceSuite` | `order.TestPlaceWithMock`, `shipping` | known miss | Only users of the real store can notice |
+| `store/seed.sql` | `store.TestSeeded`, `httpapi.TestGetOrder` | `order.TestPlaceWithMock`, `shipping` | known miss | Embedded file |
+| `store/testdata/extra.sql` | `store`, `httpapi.TestGetOrder` | `order.TestPlaceWithMock`, `shipping` | known miss | Two rules apply: embedded, and test data |
+| `pricing/register.go` | `pricing`, `order`, `httpapi` | `shipping`, `money` | known miss | `init()` runs in every package that depends on it |
+| `httpapi/testdata/order.json` | `httpapi` | `order`, `store`, `shipping` | known miss | Test data belongs to its package |
+| `shipping/setup.go` | `shipping` | `money`, `order` | | `TestMain` runs for every test of the package |
+| `native/c/twice.go` | `native/c` | `shipping` | known miss | cgo |
+| `native/asm/value.go` | `native/asm` | `shipping` | known miss | Assembly calls Go |
+| `native/asm/entry_amd64.s` | `native/asm` | `shipping` | known miss | Assembly file of a package |
+| `rates/rates.go` | `shipping` | `money`, `store` | known miss | Module included through a local `replace` |
+| `plugins/gift/gift.go` | `shop` | `shipping` | known miss | Same |
+| `shop.go` | `shop.TestVersion`, `shop.ExampleVersion` | `shipping` | known miss | Helper in an external test package, example |
+| `sku.go` | `shop.FuzzParseSKU` | `shop.TestVersion`, `shipping` | known miss | Fuzz test |
+| `order/mock_test.go` | `order.TestPlaceWithMock` | `store`, `shipping` | | Test files are followed too |
+| `go.mod` | `*` | | known miss | Any dependency may have changed |
+| `config.yaml` | `*` | | known miss | No rule knows this file |
+| `README.md` | nothing | `*` | | On the ignore list |
