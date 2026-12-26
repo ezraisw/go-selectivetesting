@@ -10,6 +10,7 @@ import (
 	"go/types"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,7 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 	}
 	done := make(map[string]bool)
 	groups := make(map[groupKey]*sourceGroup)
+	goroot := ""
 	for _, changed := range files {
 		file := resolveFile(changed.path)
 		if changed.origin != compared || filepath.Ext(file) != ".go" || isSymlink(file) {
@@ -55,6 +57,7 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 			im.notes = append(im.notes, fmt.Sprintf("no Go files are compared, because the settings of the go command are unknown: %v", err))
 			return nil
 		}
+		goroot = ctx.GOROOT
 
 		oldFile, err := fa.readOld(ctx, file, changed.old)
 		if err != nil {
@@ -68,7 +71,10 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 
 		group := func(source *sourceFile) *sourceGroup {
 			inTest := strings.HasSuffix(file, "_test.go")
-			key := groupKey{filepath.Dir(file), inTest, inTest && strings.HasSuffix(source.pkgName, "_test")}
+			// Like the go command: the name of the package itself can end like this too.
+			external := inTest && strings.HasSuffix(source.pkgName, "_test") &&
+				!slices.ContainsFunc(pkgs, func(pkg *packages.Package) bool { return pkg.Name == source.pkgName && !isExternalTest(pkg) })
+			key := groupKey{filepath.Dir(file), inTest, external}
 			if groups[key] == nil {
 				groups[key] = &sourceGroup{pkgs: pkgs, file: file, inTest: key.inTest, external: key.external}
 			}
@@ -84,8 +90,11 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 		}
 	}
 	changed := changedPaths(files)
+	otherModules := slices.ContainsFunc(files, func(file changedFile) bool {
+		return slices.Contains([]string{"go.mod", "go.work"}, filepath.Base(file.path))
+	})
 	for key, g := range groups {
-		old := &oldPackage{files: g.old, changed: changed, loaded: fa.loaded}
+		old := &oldPackage{files: g.old, changed: changed, loaded: fa.loaded, goroot: goroot, otherModules: otherModules}
 		if !key.external {
 			// The two groups share their names.
 			if other := groups[groupKey{key.folder, !key.inTest, false}]; other != nil {
@@ -140,7 +149,7 @@ func (fa *FileAnalyzer) readNew(file string) (*sourceFile, error) {
 
 // compareGroup adds what the differences between both versions affect.
 func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup, old *oldPackage) {
-	unsure := old.importsDiffer(g)
+	unsure := old.importsDiffer(g) || g.usesOtherC()
 	unsure = !fa.addDirectives(im, g) || unsure
 	if g.isRenamed() {
 		fa.addWholePackage(im, g.pkgs[0], g.file)
@@ -149,7 +158,7 @@ func (fa *FileAnalyzer) compareGroup(im *impact, g *sourceGroup, old *oldPackage
 	variables, inits := g.startsInOtherOrder()
 	unsure = unsure || inits || variables && slices.ContainsFunc(fa.graph.pkgs[testedPackage(g.pkgs[0])], func(d *decl) bool {
 		// It matters what the initializer of another one did before.
-		return d.startup && d.isVar
+		return d.startup && d.kind == token.VAR
 	})
 
 	removed := util.NewSet[string]()
@@ -283,7 +292,7 @@ func (fa *FileAnalyzer) addRebound(im *impact, g *sourceGroup, removed util.Set[
 					d := fa.graph.declAt(n.Pos())
 					switch {
 					case d == nil,
-						d.isVar, // Its initializer could call a function that is gone.
+						d.kind == token.VAR, // Its initializer could call a function that is gone.
 						// In the test binary of a package, its ordinary code can get a name from a test file. What is followed
 						// from there would affect other packages too, so take all tests of this one.
 						g.inTest && !d.inTest:
@@ -313,6 +322,42 @@ func isFromOutside(pkg *packages.Package, ident *ast.Ident) bool {
 		return used.Pkg() != pkg.Types
 	}
 }
+
+// usesOtherC reports whether the use of C code differs in a way that can affect unchanged declarations.
+//
+// If two files define the same C function, cgo gives the one of the first file that uses it to the whole package. So a
+// use that is added to a file, or that is gone from it, can change what others call.
+func (g *sourceGroup) usesOtherC() bool {
+	cgoFiles := make(map[string]bool)
+	for _, pkg := range g.pkgs {
+		for _, file := range pkg.GoFiles {
+			if !slices.Contains(pkg.CompiledGoFiles, file) {
+				cgoFiles[filepath.Base(file)] = true
+			}
+		}
+	}
+	type use struct{ file, key, print string }
+	differ := make(map[use]int)
+	count := func(files []*sourceFile, n int) {
+		for _, file := range files {
+			if !file.usesCgo {
+				continue
+			}
+			cgoFiles[filepath.Base(file.name)] = true
+			for _, d := range file.decls {
+				if d.namesC() {
+					differ[use{filepath.Base(file.name), d.key, d.print}] += n
+				}
+			}
+		}
+	}
+	count(g.old, -1)
+	count(g.new, 1)
+	return len(cgoFiles) > 1 && slices.ContainsFunc(slices.Collect(maps.Values(differ)), func(n int) bool { return n != 0 })
+}
+
+// namesC reports whether a declaration uses something from C. The name is part of its print, with the path behind it.
+func (d *sourceDecl) namesC() bool { return strings.Contains(d.print, `C"C" `) }
 
 // addDirectives adds what the directives affect that only one version has. It returns false if that could be anything that
 // depends on the package.

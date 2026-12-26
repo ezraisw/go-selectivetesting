@@ -11,8 +11,10 @@ This holds when `-depth` is not limited, for the operating system, architecture 
 - Anything outside the module's files: databases, network services, environment variables.
 - Tests that start another program, or read files outside their own package's `testdata/` without embedding them. `miscUsages` covers these by hand.
 - Tests that depend on source line numbers, or on another test having run first.
+- Tests that depend on which of two packages initializes first, if neither imports the other. A new import can change that order.
 - Assembly that calls a Go function of another package.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
+- Mistakes that only the compiler reports, but not Go's type checker, such as `go:embed` for a variable of the wrong type. Run `go build ./...` separately.
 - What a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
 [EXPECTATIONS.md](testdata/playground/EXPECTATIONS.md) shows this on a small shop: which tests each kind of change selects, and why. The tests of this repository check that it is true.

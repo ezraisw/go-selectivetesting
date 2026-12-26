@@ -1,0 +1,44 @@
+A known exception: mistakes that only the compiler reports. The type checker accepts this code.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+import _ "embed"
+
+//go:embed a.txt
+var text string
+
+func Value() int { return 1 }
+-- p/a.txt --
+a
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() != 1 {
+		t.Fatal(Value())
+	}
+}
+
+func TestText(t *testing.T) {
+	if text != "a\n" {
+		t.Fatal(text)
+	}
+}
+-- @embedtype/p/p.go --
+package p
+
+import _ "embed"
+
+//go:embed a.txt
+var text string
+
+//go:embed a.txt
+var number int
+
+func Value() int { return 1 }

@@ -1,0 +1,77 @@
+The order in which variables get their value, changed without touching them.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+
+var log string
+
+var a = f()
+
+var b = g()
+
+func f() int { log += "f"; return 1 }
+
+func g() int { log += "g"; return 2 }
+
+func Log() string { return log }
+
+func Sum() int { return a + b }
+-- p/z.go --
+package p
+
+var z = h()
+
+func h() int { log += "h"; return 3 }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestLog(t *testing.T) {
+	if Log() != "fgh" {
+		t.Fatal(Log())
+	}
+}
+-- u/u.go --
+package u
+
+import "example.com/m/p"
+
+func Order() string { return p.Log() }
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestOrder(t *testing.T) {
+	if Order() != "fgh" {
+		t.Fatal(Order())
+	}
+}
+-- @body/p/p.go --
+package p
+
+var log string
+
+var a = f()
+
+var b = g()
+
+func f() int { log += "f"; return b }
+
+func g() int { log += "g"; return 2 }
+
+func Log() string { return log }
+
+func Sum() int { return a + b }
+-- @renamed/p/z.go --
+DELETE
+-- @renamed/p/a.go --
+package p
+
+var z = h()
+
+func h() int { log += "h"; return 3 }

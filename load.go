@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/build"
+	"go/token"
+	"go/types"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
@@ -22,6 +26,8 @@ type loaded struct {
 
 	byPath    map[string][]*packages.Package // Every loaded package, with its variants.
 	importers map[*packages.Package][]*packages.Package
+
+	startupCode sync.Map // The results of hasStartupCode, by package.
 }
 
 func (fa *FileAnalyzer) load() (*loaded, error) {
@@ -84,7 +90,7 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 // built with can differ, for example through GOFLAGS or -race.
 func (fa *FileAnalyzer) askBuildContext() (*build.Context, error) {
 	fields := []string{
-		"{{context.Compiler}}", "{{context.GOOS}}", "{{context.GOARCH}}", "{{context.CgoEnabled}}",
+		"{{context.Compiler}}", "{{context.GOOS}}", "{{context.GOARCH}}", "{{context.CgoEnabled}}", "{{context.GOROOT}}",
 		`{{join context.BuildTags ","}}`, `{{join context.ToolTags ","}}`, `{{join context.ReleaseTags ","}}`,
 	}
 	cmd := exec.Command("go", slices.Concat([]string{"list"}, fa.buildFlags, []string{"-f", strings.Join(fields, "|"), "unsafe"})...)
@@ -106,8 +112,8 @@ func (fa *FileAnalyzer) askBuildContext() (*build.Context, error) {
 		return strings.FieldsFunc(value, func(r rune) bool { return r == ',' })
 	}
 	ctx := build.Default
-	ctx.Compiler, ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = values[0], values[1], values[2], values[3] == "true"
-	ctx.BuildTags, ctx.ToolTags, ctx.ReleaseTags = list(values[4]), list(values[5]), list(values[6])
+	ctx.Compiler, ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.GOROOT = values[0], values[1], values[2], values[3] == "true", values[4]
+	ctx.BuildTags, ctx.ToolTags, ctx.ReleaseTags = list(values[5]), list(values[6]), list(values[7])
 	return &ctx, nil
 }
 
@@ -148,16 +154,76 @@ func packageErrors(pkgLists ...[]*packages.Package) error {
 	seen := util.NewSet[string]()
 
 	var errs []error
-	for _, pkg := range slices.Concat(pkgLists...) {
-		for _, err := range pkg.Errors {
-			if seen.Has(err.Error()) {
-				continue
-			}
+	add := func(err error) {
+		if !seen.Has(err.Error()) {
 			seen.Add(err.Error())
 			errs = append(errs, err)
 		}
 	}
+	for _, pkg := range slices.Concat(pkgLists...) {
+		for _, err := range pkg.Errors {
+			add(err)
+		}
+		// Like the go command: if there is any other source file, it could provide the functions without a body. For some
+		// packages of the standard library, the runtime does.
+		if !isLocal(pkg) || usesCgo(pkg) || slices.ContainsFunc(pkg.OtherFiles, func(file string) bool { return !isHeader(file) }) {
+			continue
+		}
+		for _, fn := range withoutBody(pkg) {
+			// The compiler reports it, but the type checker doesn't.
+			add(fmt.Errorf("%s: missing function body", pkg.Fset.Position(fn.Name.Pos())))
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// withoutBody returns the functions of a package without a body that no go:linkname or go:wasmimport provides.
+func withoutBody(pkg *packages.Package) []*ast.FuncDecl {
+	var fns []*ast.FuncDecl
+	provided := make(map[string]bool)
+	for _, file := range pkg.Syntax {
+		for _, d := range file.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body == nil {
+				fns = append(fns, fn)
+				if fn.Doc != nil && slices.ContainsFunc(fn.Doc.List, func(comment *ast.Comment) bool {
+					return strings.HasPrefix(comment.Text, "//go:wasmimport ")
+				}) {
+					provided[fn.Name.Name] = true
+				}
+			}
+		}
+	}
+	if len(fns) == 0 {
+		return nil
+	}
+	for _, fields := range linknames(pkg) {
+		provided[fields[1]] = true
+	}
+	return slices.DeleteFunc(fns, func(fn *ast.FuncDecl) bool { return provided[fn.Name.Name] })
+}
+
+// linknames returns the go:linkname directives of a package, split into the directive, the local name, and the name of the
+// target if there is one.
+func linknames(pkg *packages.Package) [][]string {
+	var all [][]string
+	for _, file := range pkg.Syntax {
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
+				if !strings.HasPrefix(comment.Text, "//go:linkname ") {
+					continue
+				}
+				if fields := strings.Fields(comment.Text); len(fields) == 2 || len(fields) == 3 {
+					all = append(all, fields)
+				}
+			}
+		}
+	}
+	return all
+}
+
+// usesCgo reports whether a file of a package imports "C". The loader has replaced it with a generated one.
+func usesCgo(pkg *packages.Package) bool {
+	return slices.ContainsFunc(pkg.GoFiles, func(file string) bool { return !slices.Contains(pkg.CompiledGoFiles, file) })
 }
 
 // isTestBinary reports whether pkg is the main package that go test generates to run the tests of a package.
@@ -217,6 +283,65 @@ func (l *loaded) plain(path string) *packages.Package {
 		}
 	}
 	return nil
+}
+
+// contained returns the packages with the given import paths, and everything that they import, directly or not.
+func (l *loaded) contained(paths []string) map[*packages.Package]bool {
+	found := make(map[*packages.Package]bool)
+	var visit func(pkg *packages.Package)
+	visit = func(pkg *packages.Package) {
+		if pkg == nil || found[pkg] {
+			return
+		}
+		found[pkg] = true
+		for _, imported := range pkg.Imports {
+			visit(imported)
+		}
+	}
+	for _, path := range paths {
+		visit(l.plain(path))
+	}
+	return found
+}
+
+// hasStartupCode reports whether a package does something in every program that contains it: it runs Go or C code at the
+// start, or it provides a function under another name. What it imports doesn't count.
+func (l *loaded) hasStartupCode(pkg *packages.Package) bool {
+	if known, ok := l.startupCode.Load(pkg); ok {
+		return known.(bool)
+	}
+	has := usesCgo(pkg) ||
+		slices.ContainsFunc(pkg.OtherFiles, func(file string) bool {
+			return !isHeader(file) && !strings.EqualFold(filepath.Ext(file), ".s")
+		}) ||
+		slices.ContainsFunc(pkg.Syntax, func(file *ast.File) bool {
+			return slices.ContainsFunc(file.Decls, func(d ast.Decl) bool { return isStartupCode(pkg.TypesInfo, d) })
+		})
+	if links := linknames(pkg); !has && len(links) > 0 {
+		declared := make(map[string]bool) // Without a body, so others provide them.
+		for _, file := range pkg.Syntax {
+			for _, d := range file.Decls {
+				if fn, ok := d.(*ast.FuncDecl); ok && fn.Body == nil {
+					declared[fn.Name.Name] = true
+				}
+			}
+		}
+		has = slices.ContainsFunc(links, func(fields []string) bool { return len(fields) == 3 && !declared[fields[1]] })
+	}
+	l.startupCode.Store(pkg, has)
+	return has
+}
+
+func isStartupCode(info *types.Info, d ast.Decl) bool {
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		return d.Recv == nil && d.Name.Name == "init"
+	case *ast.GenDecl:
+		return d.Tok == token.VAR && slices.ContainsFunc(d.Specs, func(spec ast.Spec) bool {
+			return canRunCode(info, spec.(*ast.ValueSpec))
+		})
+	}
+	return false
 }
 
 // dependents returns the tested packages whose test binary contains the package with the given import path, sorted.

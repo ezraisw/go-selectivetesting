@@ -1,0 +1,140 @@
+Everyday edits that should select few tests.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- util/util.go --
+package util
+
+func Double(n int) int { return 2 * n }
+-- util/util_test.go --
+package util
+
+import "testing"
+
+func TestDouble(t *testing.T) {
+	if Double(2) != 4 {
+		t.Fatal(Double(2))
+	}
+}
+-- cfg/cfg.go --
+package cfg
+
+type Config struct{ N int }
+-- cfg/doc.go --
+// Package cfg has the settings.
+package cfg
+
+const Version = 1
+-- core/core.go --
+package core
+
+import "example.com/m/util"
+
+func Four() int { return util.Double(2) }
+-- p/p.go --
+package p
+
+import (
+	"example.com/m/cfg"
+	"example.com/m/core"
+)
+
+var defaults = cfg.Config{N: 1}
+
+func N() int { return defaults.N }
+
+func Four() int { return core.Four() }
+-- p/names.go --
+package p
+
+var names = []string{"a"}
+
+func Names() []string { return names }
+-- p/more.go --
+package p
+
+func More() int { return 1 }
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestN(t *testing.T) {
+	if N() < 1 {
+		t.Fatal(N())
+	}
+}
+
+func TestFour(t *testing.T) {
+	if Four() != 4 {
+		t.Fatal(Four())
+	}
+}
+
+func TestNames(t *testing.T) {
+	if len(Names()) != 1 {
+		t.Fatal(Names())
+	}
+}
+-- u/u.go --
+package u
+
+import "example.com/m/p"
+
+func Four() int { return p.Four() }
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestFour(t *testing.T) {
+	if Four() != 4 {
+		t.Fatal(Four())
+	}
+}
+-- @newimport/p/more.go --
+package p
+
+import "example.com/m/util"
+
+func More() int { return util.Double(1) }
+-- @othertouched/p/p.go --
+package p
+
+import (
+	"example.com/m/cfg"
+	"example.com/m/core"
+)
+
+var defaults = cfg.Config{N: 2}
+
+func N() int { return defaults.N }
+
+func Four() int { return core.Four() }
+-- @othertouched/cfg/doc.go --
+// Package cfg has all the settings.
+package cfg
+
+const Version = 1
+-- @alone/p/p.go --
+package p
+
+import (
+	"example.com/m/cfg"
+	"example.com/m/core"
+)
+
+var defaults = cfg.Config{N: 2}
+
+func N() int { return defaults.N }
+
+func Four() int { return core.Four() }
+-- @renamedfile/p/names.go --
+DELETE
+-- @renamedfile/p/list.go --
+package p
+
+var names = []string{"a"}
+
+func Names() []string { return names }

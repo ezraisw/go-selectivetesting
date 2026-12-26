@@ -1,5 +1,7 @@
 package selectivetesting
 
+import "go/token"
+
 // testID identifies a test by the import path of its tested package and its name.
 type testID struct{ pkg, name string }
 
@@ -52,9 +54,6 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 	}
 	for _, d := range im.decls {
 		add(place{d, ""}, 0)
-		if d.inAssembly {
-			fa.addDependentTests(tests, d.pkg)
-		}
 	}
 
 	for _, pkg := range im.packages {
@@ -69,7 +68,9 @@ func (fa *FileAnalyzer) follow(im impact) map[testID]struct{} {
 		if d.test {
 			tests[testID{d.pkg, d.name}] = struct{}{}
 		}
-		if d.testMain || d.startup || d.unseen {
+		// A type is also reached from its methods, which don't change the header for assembly.
+		breaksBuild := d.inAssembly && (depth == 0 || d.kind == token.CONST)
+		if d.testMain || d.startup || d.unseen || breaksBuild {
 			if only != "" {
 				fa.addPackageTests(tests, only)
 			} else if !added[d.pkg] {

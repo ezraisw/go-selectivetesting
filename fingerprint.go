@@ -65,10 +65,11 @@ func readSource(name string, content []byte, packageName func(path string) strin
 		switch {
 		case imported.name == ".":
 			fmt.Fprintf(&shared, "import . %q ", path)
+		// Two imports can seem to have the same name, if one of the packages got it after this version. Then take both.
 		case imported.name != "":
-			importPaths[imported.name] = path
+			importPaths[imported.name] += path
 		case packageName(path) != "":
-			importPaths[packageName(path)] = path
+			importPaths[packageName(path)] += path
 		default:
 			// Any name in the file could mean this package.
 			fmt.Fprintf(&shared, "import ? %q ", path)

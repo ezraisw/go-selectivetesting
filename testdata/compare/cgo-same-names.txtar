@@ -1,0 +1,76 @@
+Two files define the same C function differently. cgo makes only one of them available to the whole package: the one of the
+first file that uses it. So a declaration can change what unchanged ones in other files call.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- c/one.go --
+package c
+
+// static int f(void) { return 1; }
+// static int g(void) { return f(); }
+import "C"
+
+func One() int { return int(C.g()) }
+-- c/two.go --
+package c
+
+// static int f(void) { return 2; }
+import "C"
+
+func Two() int { return 2 }
+
+func Value() int { return int(C.f()) }
+-- c/c_test.go --
+package c
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() != 2 {
+		t.Fatal(Value())
+	}
+}
+
+func TestOne(t *testing.T) {
+	if One() != 1 {
+		t.Fatal(One())
+	}
+}
+-- @moved/c/one.go --
+package c
+
+// static int f(void) { return 1; }
+// static int g(void) { return f(); }
+import "C"
+
+func One() int { return int(C.g()) }
+
+func Value() int { return int(C.f()) }
+-- @added/c/one.go --
+package c
+
+// static int f(void) { return 1; }
+// static int g(void) { return f(); }
+import "C"
+
+func One() int { return int(C.g()) }
+
+func Extra() int { return int(C.f()) }
+-- @withoutc/c/one.go --
+package c
+
+// static int f(void) { return 1; }
+// static int g(void) { return f(); }
+import "C"
+
+func One() int { return int(C.g()) }
+
+func Extra() int { return 1 }
+-- @moved/c/two.go --
+package c
+
+// static int f(void) { return 2; }
+import "C"
+
+func Two() int { return 2 }

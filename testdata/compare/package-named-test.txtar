@@ -1,0 +1,31 @@
+A package whose own name ends in _test. Its test file belongs to the package itself, not to an external test package.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- foo_test/f.go --
+package foo_test
+
+func Least(a, b int) int { return min(a, b) }
+-- foo_test/f_test.go --
+package foo_test
+
+import "testing"
+
+func min(a, b int) int { return 0 }
+
+func TestLeast(t *testing.T) {
+	if Least(1, 2) != 0 {
+		t.Fatal(Least(1, 2))
+	}
+}
+-- @removed/foo_test/f_test.go --
+package foo_test
+
+import "testing"
+
+func TestLeast(t *testing.T) {
+	if Least(1, 2) != 0 {
+		t.Fatal(Least(1, 2))
+	}
+}

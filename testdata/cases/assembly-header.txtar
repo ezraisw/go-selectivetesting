@@ -19,16 +19,28 @@ package asm
 const Size = 8
 
 const Unrelated = 1
+-- asm/zero.go --
+package asm
+
+const Zero = base
+-- asm/base.go --
+package asm
+
+const base = 0
 -- asm/asm_amd64.s --
 #include "go_asm.h"
 #include "textflag.h"
+#include "macros.h"
 
 TEXT ·Second(SB), NOSPLIT, $0-16
 	MOVQ p+0(FP), AX
 	MOVQ Pair_B(AX), AX
 	SUBQ $const_Size, AX
+	SUBZERO(AX)
 	MOVQ AX, ret+8(FP)
 	RET
+-- asm/macros.h --
+#define SUBZERO(R) SUBQ $const_Zero, R
 -- asm/asm_test.go --
 package asm
 
@@ -65,6 +77,10 @@ func TestU(t *testing.T) {
 package asm
 
 type Pair struct{ A, C int64 }
+-- @indirect/asm/base.go --
+package asm
+
+const base = "0"
 -- @constant/asm/size.go --
 package asm
 

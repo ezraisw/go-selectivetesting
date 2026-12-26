@@ -18,7 +18,7 @@ import (
 var missedByList = []string{"startup-code/deletedinit", "startup-code/stopsrunning"}
 
 // missedByComparing are the edits with tests that fail, but that aren't selected even if both versions are compared.
-var missedByComparing = []string{"init-order/import"}
+var missedByComparing = []string{"compiler-errors/embedtype", "init-order/import"}
 
 // TestCases_Real makes the edits in testdata/cases and testdata/compare for real. Every test that passes before an edit
 // and doesn't afterwards has to be selected.

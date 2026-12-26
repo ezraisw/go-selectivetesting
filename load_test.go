@@ -3,6 +3,7 @@ package selectivetesting
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,33 @@ func TestDependents_TestOnlyImport(t *testing.T) {
 	l := loadModule(t, dir).loaded
 	assertEqual(t, "dependents of p", l.dependents(tempPkg+"/p"), []string{tempPkg + "/p", tempPkg + "/q"})
 	assertEqual(t, "dependents of q", l.dependents(tempPkg+"/q"), []string{tempPkg + "/q", tempPkg + "/r"})
+}
+
+// The type checker accepts a function without a body, but the compiler only does if something else can provide it.
+func TestLoad_MissingBody(t *testing.T) {
+	t.Parallel()
+	const declared = "package p\n\nimport _ \"unsafe\"\n\nfunc f() int\n"
+	for name, files := range map[string]map[string]string{
+		"assembly":              {"p/p.go": declared, "p/p.s": ""},
+		"linkname":              {"p/p.go": declared, "p/link.go": "package p\n\nimport _ \"unsafe\"\n\n//go:linkname f runtime.f\n"},
+		"linkname without name": {"p/p.go": strings.Replace(declared, "func f", "//go:linkname f\nfunc f", 1)},
+		"wasmimport":            {"p/p.go": strings.Replace(declared, "func f() int", "//go:wasmimport a b\nfunc f()", 1)},
+	} {
+		if err := NewFileAnalyzer(tempPkg, nil, WithModuleDir(writeModule(t, files))).Load(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	for name, files := range map[string]map[string]string{
+		"nothing":       {"p/p.go": declared},
+		"only a header": {"p/p.go": declared, "p/p.h": ""},
+		"in a test":     {"p/p.go": "package p\n", "p/p_test.go": strings.Replace(declared, "package p", "package p_test", 1)},
+	} {
+		err := NewFileAnalyzer(tempPkg, nil, WithModuleDir(writeModule(t, files))).Load()
+		if err == nil || strings.Count(err.Error(), "missing function body") != 1 || !strings.Contains(err.Error(), ":5:6: ") {
+			t.Errorf("%s: error %q, want one about the missing body with its place", name, err)
+		}
+	}
 }
 
 // With only p as pattern, r is loaded just once: the variant that go test builds for the external tests of p.

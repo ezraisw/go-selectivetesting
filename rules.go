@@ -165,18 +165,17 @@ func (g *graph) addMissing(target string, user *packages.Package) {
 // addAssembly makes the functions of pkg without a body use every declaration of the package. They are implemented in
 // assembly, which can call any of them. It also marks the types and constants that assembly names.
 func (g *graph) addAssembly(pkg *packages.Package) {
+	isAssembly := func(file string) bool { return strings.EqualFold(filepath.Ext(file), ".s") }
+	if !slices.ContainsFunc(pkg.OtherFiles, isAssembly) {
+		return
+	}
 	names := util.NewSet[string]()
-	hasAssembly := false
 	for _, file := range pkg.OtherFiles {
-		if strings.EqualFold(filepath.Ext(file), ".s") {
-			hasAssembly = true
+		if isAssembly(file) || isHeader(file) {
 			// If the file can't be read, the package doesn't build anyway.
 			content, _ := os.ReadFile(file)
 			addAssemblyNames(names, string(content))
 		}
-	}
-	if !hasAssembly {
-		return
 	}
 	g.assembly[testedPackage(pkg)] = names
 
@@ -201,15 +200,22 @@ func (g *graph) addAssembly(pkg *packages.Package) {
 	}
 }
 
-// addAssemblyNames adds every name in an assembly file that can belong to a declaration in Go. A constant X is const_X in
-// the header that is generated for assembly, and a type T is part of names such as T__size and T_field.
+// addAssemblyNames adds every name in an assembly file that belongs to a declaration in Go. Functions and variables have a
+// middle dot in front. A constant X is const_X in the header that is generated for assembly, and a type T is part of names
+// such as T__size and T_field.
 func addAssemblyNames(names util.Set[string], content string) {
 	for _, word := range strings.FieldsFunc(content, func(r rune) bool {
-		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		return r != '_' && r != '·' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	}) {
-		names.Add(word, strings.TrimPrefix(word, "const_"))
+		if strings.Contains(word, "·") {
+			names.Add(strings.Split(word, "·")...)
+			continue
+		}
+		if constant, ok := strings.CutPrefix(word, "const_"); ok {
+			names.Add(constant)
+		}
 		for i, r := range word {
-			if r == '_' && i > 0 {
+			if r == '_' {
 				names.Add(word[:i])
 			}
 		}

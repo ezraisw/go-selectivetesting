@@ -1,0 +1,220 @@
+Edits that touch several files, groups or packages at once.
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- reg/reg.go --
+package reg
+
+var Names []string
+-- driver/driver.go --
+package driver
+
+import "example.com/m/reg"
+
+func init() { reg.Names = append(reg.Names, "driver") }
+-- q/q.go --
+package q
+
+var count int
+
+func Make(n int) int { count++; return n }
+
+func Count() int { return count }
+-- p/a.go --
+package p
+
+import (
+	_ "example.com/m/driver"
+	"example.com/m/q"
+	"example.com/m/reg"
+)
+
+var x = q.Make(1)
+
+func init() { reg.Names = append(reg.Names, "p") }
+
+func X() int { return int(x) }
+-- p/a_test.go --
+package p
+
+import (
+	"testing"
+
+	"example.com/m/q"
+)
+
+func TestCount(t *testing.T) {
+	if q.Count() != 1 {
+		t.Fatal(q.Count())
+	}
+}
+-- u/u.go --
+package u
+
+import (
+	_ "example.com/m/p"
+	"example.com/m/reg"
+)
+
+func Names() int { return len(reg.Names) }
+-- u/u_test.go --
+package u
+
+import "testing"
+
+func TestNames(t *testing.T) {
+	if Names() != 2 {
+		t.Fatal(Names())
+	}
+}
+-- mid/mid.go --
+package mid
+
+import _ "example.com/m/driver"
+
+func Mid() int { return 1 }
+-- far/far.go --
+package far
+
+import "example.com/m/mid"
+
+func Far() int { return mid.Mid() }
+-- app/app.go --
+package app
+
+import "example.com/m/far"
+
+func App() int { return far.Far() }
+-- app/app_test.go --
+package app
+
+import (
+	"testing"
+
+	"example.com/m/reg"
+)
+
+func TestDrivers(t *testing.T) {
+	if len(reg.Names) != 1 {
+		t.Fatal(reg.Names)
+	}
+}
+-- needs/needs.go --
+package needs
+
+func provided() int
+
+func Provided() int { return provided() }
+-- needs/stub.s --
+// Allows functions without a body.
+-- provides/provides.go --
+package provides
+
+import _ "unsafe"
+
+//go:linkname provide example.com/m/needs.provided
+func provide() int { return 1 }
+
+func Name() string { return "provides" }
+-- linked/linked.go --
+package linked
+
+import (
+	"example.com/m/needs"
+	"example.com/m/provides"
+)
+
+func Value() int { return needs.Provided() }
+
+func Name() string { return provides.Name() }
+-- linked/linked_test.go --
+package linked
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() != 1 {
+		t.Fatal(Value())
+	}
+}
+
+func TestNothing(t *testing.T) {}
+-- @lostfaraway/app/app.go --
+package app
+
+func App() int { return 1 }
+-- @lostfaraway/mid/mid.go --
+package mid
+
+func Mid() int { return 1 }
+-- @lostprovider/linked/linked.go --
+package linked
+
+import "example.com/m/needs"
+
+func Value() int { return needs.Provided() }
+-- @blankmoved/p/a.go --
+package p
+
+import (
+	"example.com/m/q"
+	"example.com/m/reg"
+)
+
+var x = q.Make(1)
+
+func init() { reg.Names = append(reg.Names, "p") }
+
+func X() int { return int(x) }
+-- @blankmoved/p/a_test.go --
+package p
+
+import (
+	"testing"
+
+	_ "example.com/m/driver"
+	"example.com/m/q"
+)
+
+func TestCount(t *testing.T) {
+	if q.Count() != 1 {
+		t.Fatal(q.Count())
+	}
+}
+-- @flip/q/q.go --
+package q
+
+var count int
+
+type Make int
+
+func Count() int { return count }
+-- @inittotest/p/a.go --
+package p
+
+import (
+	_ "example.com/m/driver"
+	"example.com/m/q"
+)
+
+var x = q.Make(1)
+
+func X() int { return int(x) }
+-- @inittotest/p/a_test.go --
+package p
+
+import (
+	"testing"
+
+	"example.com/m/q"
+	"example.com/m/reg"
+)
+
+func init() { reg.Names = append(reg.Names, "p") }
+
+func TestCount(t *testing.T) {
+	if q.Count() != 1 {
+		t.Fatal(q.Count())
+	}
+}

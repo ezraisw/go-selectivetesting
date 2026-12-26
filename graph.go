@@ -25,13 +25,13 @@ type declID struct {
 // decl is a top-level function or method, one spec of a const, var or type declaration, or a blank import.
 type decl struct {
 	id       declID
-	pkg      string   // The import path of the tested package, see testedPackage.
-	name     string   // Such as "Memory.Save", "TestSave" or "init". The names of one spec are joined with ", ".
-	names    []string // Every name it can be found by, see graph.named.
-	inTest   bool     // Declared in a _test.go file.
-	test     bool     // Run by go test.
+	pkg      string      // The import path of the tested package, see testedPackage.
+	kind     token.Token // FUNC, CONST, VAR, TYPE or IMPORT.
+	name     string      // Such as "Memory.Save", "TestSave" or "init". The names of one spec are joined with ", ".
+	names    []string    // Every name it can be found by, see graph.named.
+	inTest   bool        // Declared in a _test.go file.
+	test     bool        // Run by go test.
 	testMain bool
-	isVar    bool
 	startup  bool     // Runs when a program that contains its package starts.
 	unseen   bool     // Called by code that is not in the graph, which any program that contains its package can have.
 	embeds   []string // The patterns of its go:embed directives.
@@ -161,7 +161,7 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 					if !importsStartupCode(spec) {
 						continue
 					}
-					if added := g.addDecl(pkg, spec, "import "+spec.Path.Value, nil); added != nil {
+					if added := g.addDecl(pkg, spec, d.Tok, "import "+spec.Path.Value, nil); added != nil {
 						added.startup = true
 					}
 				case *ast.TypeSpec:
@@ -169,18 +169,17 @@ func (g *graph) addFile(pkg *packages.Package, file *ast.File, ifaceMethods util
 					if iface, ok := spec.Type.(*ast.InterfaceType); ok {
 						names = append(names, interfaceMethods(iface)...)
 					}
-					g.addDecl(pkg, spec, spec.Name.Name, names)
+					g.addDecl(pkg, spec, d.Tok, spec.Name.Name, names)
 				case *ast.ValueSpec:
 					var names []string
 					for _, name := range spec.Names {
 						names = append(names, name.Name)
 					}
-					added := g.addDecl(pkg, spec, strings.Join(names, ", "), names)
+					added := g.addDecl(pkg, spec, d.Tok, strings.Join(names, ", "), names)
 					if added == nil {
 						continue
 					}
 					if d.Tok == token.VAR {
-						added.isVar = true
 						added.startup = canRunCode(pkg.TypesInfo, spec)
 						added.onlyDeclared = len(spec.Values) == 0
 						vars = append(vars, span{spec.Pos(), spec.End(), added})
@@ -213,7 +212,7 @@ func (g *graph) addFunc(pkg *packages.Package, fn *ast.FuncDecl, examples map[st
 		name = baseTypeName(fn.Recv.List[0].Type) + "." + name
 		names = append(names, name)
 	}
-	added := g.addDecl(pkg, fn, name, names)
+	added := g.addDecl(pkg, fn, token.FUNC, name, names)
 	if added == nil || fn.Recv != nil {
 		return
 	}
@@ -278,7 +277,7 @@ func baseTypeName(expr ast.Expr) string {
 
 // addDecl adds a declaration, unless a test variant of the package already did. It returns nil for code that the package
 // does not contain itself.
-func (g *graph) addDecl(pkg *packages.Package, node ast.Node, name string, names []string) *decl {
+func (g *graph) addDecl(pkg *packages.Package, node ast.Node, kind token.Token, name string, names []string) *decl {
 	// Only follow //line comments for generated files, which are the ones the package does not list. That leads from the
 	// output of cgo to the original file. In all others, a generator such as goyacc can have written such comments.
 	raw := g.fset.PositionFor(node.Pos(), false)
@@ -306,6 +305,7 @@ func (g *graph) addDecl(pkg *packages.Package, node ast.Node, name string, names
 		d = &decl{
 			id:     id,
 			pkg:    testedPackage(pkg),
+			kind:   kind,
 			name:   name,
 			names:  names,
 			inTest: strings.HasSuffix(pos.Filename, "_test.go"),

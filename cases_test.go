@@ -21,6 +21,7 @@ var changeCases = map[string]map[string][]string{
 	"assembly-header": {
 		"field":    {"m/asm.TestOther", "m/asm.TestSecond", "m/user.TestU"},
 		"constant": {"m/asm.TestOther", "m/asm.TestSecond", "m/user.TestU"},
+		"indirect": {"m/asm.TestOther", "m/asm.TestSecond", "m/user.TestU"}, // The assembly names it in a header.
 	},
 	"cgo": {
 		"header":   {"m/c.TestAdd", "m/c.TestNum", "m/c.TestParsed", "m/u.TestP", "m/u.TestU"},

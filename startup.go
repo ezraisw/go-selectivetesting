@@ -20,6 +20,9 @@ type oldPackage struct {
 	pkg     *packages.Package // The current version, or nil if there is none.
 	changed map[string]bool   // The paths of all changed files, of any package, and their folders. See changedPaths.
 	loaded  *loaded
+	goroot  string
+
+	otherModules bool // A go.mod or go.work changed too, so the downloaded modules can be other versions.
 }
 
 // changedPaths returns the resolved paths of changed files, and of their folders.
@@ -58,7 +61,7 @@ func (o *oldPackage) importsDiffer(g *sourceGroup) bool {
 	if o.pkg != nil {
 		for _, file := range o.pkg.Syntax {
 			isTest := strings.HasSuffix(o.pkg.Fset.Position(file.Package).Filename, "_test.go")
-			if o.isChanged(file.Package) || isTest && !g.inTest {
+			if o.isChanged(o.pkg, file.Package) || isTest && !g.inTest {
 				continue
 			}
 			for _, spec := range file.Imports {
@@ -78,6 +81,9 @@ func (o *oldPackage) importsDiffer(g *sourceGroup) bool {
 		}
 		return paths, blank
 	}
+	old, oldBlank := imports(g.old)
+	current, currentBlank := imports(g.new)
+
 	differ := false
 	only := func(paths, blank, others map[string]bool) {
 		for path := range paths {
@@ -85,44 +91,56 @@ func (o *oldPackage) importsDiffer(g *sourceGroup) bool {
 				continue
 			}
 			pkg := o.loaded.plain(path)
-			// A package that isn't loaded is one that nothing imports any more, or C code.
-			differ = differ || pkg == nil || pkg.Module != nil || slices.Contains(o.loaded.graph, pkg) || blank[path]
+			// A package that isn't loaded is one that nothing imports any more, or C code. A blank import of the standard
+			// library is there for its effect, whatever that is.
+			differ = differ || pkg == nil || o.isStandard(pkg) && blank[path]
 		}
 	}
-	old, oldBlank := imports(g.old)
-	current, currentBlank := imports(g.new)
 	only(old, oldBlank, current)
 	only(current, currentBlank, old)
-	return differ || !maps.Equal(o.registered(old, g.inTest), o.registered(current, g.inTest))
+	if differ || maps.Equal(old, current) {
+		return differ
+	}
+
+	// What one version contains and the other one doesn't, through any number of packages.
+	before, after := o.loaded.contained(slices.Collect(maps.Keys(old))), o.loaded.contained(slices.Collect(maps.Keys(current)))
+	always := o.loaded.contained([]string{"testing/internal/testdeps"}) // The generated main package imports it.
+	for pkg := range after {
+		if !before[pkg] && !always[pkg] && o.affectsOthers(pkg, g.inTest) {
+			return true
+		}
+	}
+	for pkg := range before {
+		// The package can have changed in the same edit. Then it is unknown what startup code it had, and its own rules lead
+		// to the packages that still import it, but not to this one.
+		if !after[pkg] && !always[pkg] && (o.affectsOthers(pkg, g.inTest) || o.canHaveChanged(pkg)) {
+			return true
+		}
+	}
+	return false
 }
 
-// registered returns the registering packages that some imports bring in, other than those in every test binary.
-func (o *oldPackage) registered(paths map[string]bool, inTest bool) map[string]bool {
-	found, seen := make(map[string]bool), make(map[*packages.Package]bool)
-	var visit func(pkg *packages.Package)
-	visit = func(pkg *packages.Package) {
-		if pkg == nil || seen[pkg] {
-			return
-		}
-		seen[pkg] = true
-		if registering[pkg.PkgPath] {
-			found[pkg.PkgPath] = true
-		}
-		for _, imported := range pkg.Imports {
-			visit(imported)
-		}
+// affectsOthers reports whether a program can behave differently because it contains a package, also if nothing uses it.
+func (o *oldPackage) affectsOthers(pkg *packages.Package, inTest bool) bool {
+	if !o.isStandard(pkg) {
+		return o.loaded.hasStartupCode(pkg)
 	}
+	if inTest && (pkg.PkgPath == "net/http/httptest" || pkg.PkgPath == "testing/quick") {
+		return false // These two only register a flag, which tests don't have to know about.
+	}
+	return registering[pkg.PkgPath]
+}
 
-	visit(o.loaded.plain("testing/internal/testdeps")) // What the generated main package imports.
-	always := maps.Clone(found)
-	for path := range paths {
-		visit(o.loaded.plain(path))
+func (o *oldPackage) isStandard(pkg *packages.Package) bool {
+	return len(pkg.GoFiles) > 0 && isBelow(pkg.GoFiles[0], filepath.Join(o.goroot, "src"))
+}
+
+// canHaveChanged reports whether a package can have been different in the old version.
+func (o *oldPackage) canHaveChanged(pkg *packages.Package) bool {
+	if o.isStandard(pkg) || len(pkg.GoFiles) == 0 {
+		return false
 	}
-	maps.DeleteFunc(found, func(path string, _ bool) bool {
-		// These two only register a flag, which tests don't have to know about.
-		return always[path] || inTest && (path == "net/http/httptest" || path == "testing/quick")
-	})
-	return found
+	return o.changed[filepath.Dir(resolveFile(pkg.GoFiles[0]))] || o.otherModules && !isLocal(pkg)
 }
 
 // oldType is a type of the old version: either an expression in a file, or a type that is still the same.
@@ -286,26 +304,30 @@ func (o *oldPackage) lookup(file *sourceFile, name string) (*sourceDecl, types.O
 	}
 	if o.pkg != nil {
 		// If the old version had it in a changed file, it would be among those declarations.
-		if obj := o.pkg.Types.Scope().Lookup(name); obj != nil && !o.isChanged(obj.Pos()) {
+		if obj := o.pkg.Types.Scope().Lookup(name); obj != nil && !o.isChanged(o.pkg, obj.Pos()) {
 			return nil, obj
 		}
 	}
 	return nil, types.Universe.Lookup(name) // nil if it is from a dot import, for example.
 }
 
-// isChanged reports whether a position in the current package is in a changed file.
-func (o *oldPackage) isChanged(pos token.Pos) bool {
-	return o.changed[resolveFile(o.pkg.Fset.PositionFor(pos, false).Filename)] ||
-		o.changed[resolveFile(o.pkg.Fset.Position(pos).Filename)] // For the generated files of cgo.
+// isChanged reports whether a position in a package is in a changed file.
+func (o *oldPackage) isChanged(pkg *packages.Package, pos token.Pos) bool {
+	return o.changed[resolveFile(pkg.Fset.PositionFor(pos, false).Filename)] ||
+		o.changed[resolveFile(pkg.Fset.Position(pos).Filename)] // For the generated files of cgo.
 }
 
-// lookupIn returns something in another package, or nil if it is unknown, also because that package changed too.
+// lookupIn returns something in another package, or nil if it is unknown, also because the file that declares it changed.
+// What a type refers to can have changed in another file. That doesn't turn using it into a function call.
 func (o *oldPackage) lookupIn(path, name string) types.Object {
-	pkgs := o.loaded.byPath[path]
-	if len(pkgs) == 0 || pkgs[0].Types == nil || len(pkgs[0].GoFiles) > 0 && o.changed[filepath.Dir(resolveFile(pkgs[0].GoFiles[0]))] {
+	pkg := o.loaded.plain(path)
+	if pkg == nil || pkg.Types == nil || o.otherModules && !isLocal(pkg) && !o.isStandard(pkg) {
 		return nil
 	}
-	return pkgs[0].Types.Scope().Lookup(name)
+	if obj := pkg.Types.Scope().Lookup(name); obj != nil && !o.isChanged(pkg, obj.Pos()) {
+		return obj
+	}
+	return nil
 }
 
 // underlying returns the type literal behind a type. It returns false if the expression is no type, or if it is unknown.

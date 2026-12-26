@@ -20,6 +20,23 @@ var compareCases = map[string]map[string][]string{
 		"gopart": {"m/c.TestThrice"}, // The C part is the same.
 		"cpart":  everyCgo, "init": everyCgo, "callback": everyCgo, "unexported": everyCgo, "withoutcgo": everyCgo,
 	},
+	"cgo-same-names": {
+		"moved": {"m/c.TestOne", "m/c.TestValue"}, "added": {"m/c.TestOne", "m/c.TestValue"},
+		"withoutc": {},
+	},
+	"compiler-errors": {"embedtype": {}}, // A known exception, see missedByComparing.
+	"everyday": {
+		"newimport":    {}, // It brings in a package, but no startup code.
+		"othertouched": {"m/p.TestN"}, "alone": {"m/p.TestN"}, "renamedfile": {},
+	},
+	"package-named-test": {"removed": {"m/foo_test.TestLeast"}},
+	"several-packages": {
+		"blankmoved": {"m/p.TestCount", "m/u.TestNames"}, "inittotest": {"m/p.TestCount", "m/u.TestNames"},
+		"flip":         {"m/p.TestCount", "m/u.TestNames"},
+		"lostfaraway":  {"m/app.TestDrivers"},
+		"lostprovider": {"m/linked.TestNothing", "m/linked.TestValue"},
+	},
+	"variable-order": {"body": {"m/p.TestLog", "m/u.TestOrder"}, "renamed": {"m/p.TestLog", "m/u.TestOrder"}},
 	"directives": {
 		"generate": {},
 		"pattern":  {"m/embed.TestText"},
