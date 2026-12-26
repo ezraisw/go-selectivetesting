@@ -19,6 +19,13 @@ func TestMain(m *testing.M) {
 		debug.SetMemoryLimit(5 << 30)
 	}
 
+	// Tests that use git must not depend on how it is set up here.
+	for _, name := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"} {
+		if err := os.Setenv(name, os.DevNull); err != nil {
+			panic(err)
+		}
+	}
+
 	flag.Parse()
 	parallel := flag.Lookup("test.parallel")
 	if parallel.Value.String() == strconv.Itoa(runtime.GOMAXPROCS(0)) { // The default.

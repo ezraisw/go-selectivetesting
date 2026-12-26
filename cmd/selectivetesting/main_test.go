@@ -27,14 +27,21 @@ func TestMain(m *testing.M) {
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	t.Parallel()
+	return runCLIIn(t, filepath.Join("..", "..", "testdata", "demo"), "", args...)
+}
+
+// runCLIIn runs the CLI in a folder, with some input.
+func runCLIIn(t *testing.T, dir, stdin string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var outBuf, errBuf bytes.Buffer
 	cmd := exec.Command(exe, args...)
-	cmd.Dir = filepath.Join("..", "..", "testdata", "demo")
-	cmd.Env = append(os.Environ(), runMainEnv+"=1")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), runMainEnv+"=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	err = cmd.Run()
@@ -58,6 +65,11 @@ func runJSON(t *testing.T, args ...string) result {
 	if err != nil {
 		t.Fatalf("CLI failed: %v\n%s", err, stderr)
 	}
+	return parseResult(t, stdout)
+}
+
+func parseResult(t *testing.T, stdout string) result {
+	t.Helper()
 	var res result
 	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
@@ -246,6 +258,70 @@ func TestCLI_Ignore(t *testing.T) {
 			t.Errorf("run regexes = %v, want none", got)
 		}
 	})
+}
+
+// demoRepo returns a copy of the demo module in a git repository, with a change of chain.Leaf that is not committed.
+func demoRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "testdata", "demo"))); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "base")
+
+	const leaf = "package chain\n\nfunc Leaf() int { return 2 - 1 }\n"
+	if err := os.WriteFile(filepath.Join(dir, "chain", "leaf.go"), []byte(leaf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
+}
+
+func TestCLI_Since(t *testing.T) {
+	t.Parallel()
+	dir := demoRepo(t)
+	want := map[string]string{
+		"default:example.com/demo/chain":    "^(TestLeaf|TestMid|TestTop)$",
+		"default:example.com/demo/chainext": "^TestUseLeaf$",
+	}
+	cfgPath := writeConfig(t, `{"since": "main", "patterns": ["./chain", "./chainext"]}`)
+	for name, args := range map[string][]string{
+		"flag": {"-since=main", "-patterns=./chain,./chainext"}, "config file": {"-cfgpath=" + cfgPath},
+	} {
+		stdout, stderr, err := runCLIIn(t, dir, "", args...)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, stderr)
+		}
+		if got := parseResult(t, stdout).runRegexes(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: run regexes = %v, want %v", name, got, want)
+		}
+	}
+
+	stdout, stderr, err := runCLIIn(t, dir, "", "-since=main", "-patterns=./chain", "-gotestrun", "-gotestargs=-v")
+	if err != nil || !strings.Contains(stdout, "--- PASS: TestLeaf") || strings.Contains(stdout, "TestOther") {
+		t.Errorf("error %v, want only the affected tests to run:\n%s\n%s", err, stdout, stderr)
+	}
+
+	stdout, stderr, err = runCLIIn(t, dir, "", "-since=origin/main")
+	if err == nil || stdout != "" || !strings.Contains(stderr, `git doesn't know "origin/main"`) {
+		t.Errorf("error %v, stdout %q, stderr %q, want an error about the ref", err, stdout, stderr)
+	}
 }
 
 func TestCLI_DeletedFileMatchesMiscUsage(t *testing.T) {

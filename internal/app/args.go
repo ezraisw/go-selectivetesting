@@ -20,6 +20,7 @@ func parseArgs() (cfg config, notablePaths []string, err error) {
 
 	flag.StringVar(&cfgPath, "cfgpath", "", "Config file to use for command configuration.")
 
+	flag.StringVar(&cfgFromFlag.Since, "since", "", "Commit, branch or tag to compare with, such as origin/main. Finds the changes with git, instead of taking a list of files.")
 	flag.StringVar(&cfgFromFlag.RelativePath, "relativepath", "", "Relative path from current working directory for input files.")
 	flag.BoolVar(&cfgFromFlag.PrettyOutput, "prettyoutput", false, "Whether to output indented json. Will be ignored if -gotestrun is set.")
 	flag.Var(&cfgFromFlag.Patterns, "patterns", "Patterns to use for package search.")

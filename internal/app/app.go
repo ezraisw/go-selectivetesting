@@ -18,7 +18,7 @@ func Run() error {
 	}
 	fa := selectivetesting.NewFileAnalyzer(basePkg, absInputPaths, options...)
 	if err := fa.Load(); err != nil {
-		return fmt.Errorf("could not load packages: %w", err)
+		return fmt.Errorf("could not load the module and its changes: %w", err)
 	}
 	crudeTestedPkgs, uniqueTestCount := fa.DetermineTests()
 	for _, note := range fa.Notes() {

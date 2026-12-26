@@ -42,6 +42,9 @@ func loadShop(t *testing.T, dir string, options ...Option) *FileAnalyzer {
 func sharedPlayground(t *testing.T, changed []string, options ...Option) *FileAnalyzer {
 	t.Helper()
 	fa := NewFileAnalyzer(playgroundPkg, changed, options...)
+	if _, err := fa.findChanges(); err != nil {
+		t.Fatal(err)
+	}
 	fa.setLoaded(loadPlayground(t).loaded)
 	return fa
 }

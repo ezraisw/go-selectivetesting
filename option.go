@@ -34,9 +34,20 @@ func WithMiscUsages(miscUsages ...MiscUsage) Option {
 	}
 }
 
+// WithSince selects the tests that are affected by the changes since a commit, branch or tag: everything that differs
+// between the working tree and the commit where the two parted. It replaces the list of files. Load fails if git can't
+// tell.
+func WithSince(ref string) Option {
+	return func(fa *FileAnalyzer) {
+		fa.since = ref
+	}
+}
+
 // WithIgnore adds patterns of files that don't affect tests. Changed files that no rule knows select every test, unless
 // they match one of these. A pattern without a slash matches the name of the file, one that ends in "/..." matches
 // everything below that folder, and any other matches the path from the folder of the module.
+//
+// With WithSince, it also exempts files that git can't compare, such as generated ones that it ignores.
 func WithIgnore(patterns ...string) Option {
 	return func(fa *FileAnalyzer) {
 		fa.ignore = patterns

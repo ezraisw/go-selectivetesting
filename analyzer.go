@@ -41,10 +41,13 @@ type FileAnalyzer struct {
 	miscUsages []MiscUsage
 	ignore     []string
 	testAll    bool
+	since      string
 
 	buildContext func() (*build.Context, error) // See askBuildContext, which it asks once.
 
 	// Set by Load.
+	changed   []changedFile
+	always    impact // What counts as changed on every run, see addNotComparable.
 	loaded    *loaded
 	graph     *graph
 	index     *fileIndex
@@ -79,11 +82,23 @@ func (fa *FileAnalyzer) applyOptions(options []Option) {
 }
 
 func (fa *FileAnalyzer) Load() error {
+	repo, err := fa.findChanges()
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(fa.changed, func(file changedFile) bool { return file.origin == compared }) {
+		// Ask while the packages load. If it fails, classify gets the error.
+		go func() { _, _ = fa.buildContext() }()
+	}
+
 	l, err := fa.load()
 	if err != nil {
 		return err
 	}
 	fa.setLoaded(l)
+	if repo != nil {
+		return fa.addNotComparable(repo)
+	}
 	return nil
 }
 
@@ -111,7 +126,9 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 		return testedPkgs, -1
 	}
 
-	im := fa.classify(listedFiles(fa.notableFileNames.ToSlice()))
+	im := fa.classify(fa.changed)
+	im.dependents = append(im.dependents, fa.always.dependents...)
+	im.notes = append(im.notes, fa.always.notes...)
 	notablePkgs := util.NewSet[string]()
 	for _, d := range im.decls {
 		notablePkgs.Add(d.pkg)

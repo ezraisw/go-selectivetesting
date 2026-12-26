@@ -33,6 +33,7 @@ type miscUsage struct {
 }
 
 type config struct {
+	Since             string          `json:"since"`
 	RelativePath      string          `json:"relativePath"`
 	PrettyOutput      bool            `json:"prettyOutput"`
 	Patterns          commaSepStrings `json:"patterns"`
@@ -71,6 +72,10 @@ func (cfg config) getInputBasePath() (string, error) {
 
 func (cfg config) asOptions(pathReplacements map[string]string) ([]selectivetesting.Option, error) {
 	options := make([]selectivetesting.Option, 0)
+
+	if cfg.Since != "" {
+		options = append(options, selectivetesting.WithSince(cfg.Since))
+	}
 
 	if cfg.ModuleDir != "" {
 		options = append(options, selectivetesting.WithModuleDir(cfg.ModuleDir))
