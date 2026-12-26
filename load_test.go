@@ -1,10 +1,18 @@
 package selectivetesting
 
 import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/build"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 func TestDependents(t *testing.T) {
@@ -61,6 +69,154 @@ func TestLoad_MissingBody(t *testing.T) {
 			t.Errorf("%s: error %q, want one about the missing body with its place", name, err)
 		}
 	}
+}
+
+// bodies returns how many functions of a package have a body, and how many statements are directly in them.
+func bodies(pkg *packages.Package) (functions, statements int) {
+	for _, file := range pkg.Syntax {
+		for _, d := range file.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
+				functions++
+				statements += len(fn.Body.List)
+			}
+		}
+	}
+	return functions, statements
+}
+
+// Without knowing where the standard library is, nothing can be left out.
+func TestLoad_UnknownStandardLibrary(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{"m.go": "package m\n\nimport _ \"errors\"\n"})
+	for what, answer := range map[string]func() (*build.Context, error){
+		"an error":  func() (*build.Context, error) { return nil, errors.New("unknown") },
+		"no GOROOT": func() (*build.Context, error) { return &build.Context{}, nil },
+	} {
+		fa := NewFileAnalyzer(tempPkg, nil, WithModuleDir(dir))
+		fa.buildContext = answer
+		l, err := fa.loadPackages(false)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if functions, statements := bodies(l.byPath["errors"][0]); statements <= functions {
+			t.Errorf("%s: %d statements in %d functions, want the code to be complete", what, statements, functions)
+		}
+	}
+}
+
+// The form of a pattern doesn't always show that it matches the standard library, for example for a folder inside of it. If
+// a package was followed without its code, everything has to be loaded again.
+func TestLoad_FollowedStandardLibrary(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{"m.go": "package m\n"})
+	l, err := NewFileAnalyzer(tempPkg, nil, WithModuleDir(dir), WithPatterns("./...", "errors")).loadPackages(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if functions, statements := bodies(l.byPath["errors"][0]); statements <= functions {
+		t.Errorf("%d statements in %d functions, want the code to be complete", statements, functions)
+	}
+}
+
+func TestCanBeStandard(t *testing.T) {
+	t.Parallel()
+	for pattern, want := range map[string]bool{
+		"all": true, "std": true, "fmt": true, "net/...": true, "go/ast": true,
+		".": false, "./...": false, "../other/...": false, "/abs/path": false, "example.com/m/...": false, "example.com/other/x": false,
+		"shop": false, "shop/...": false, "shop/cart": false, "shopping": true,
+	} {
+		if got := NewFileAnalyzer("shop", nil).canBeStandard(filepath.FromSlash(pattern)); got != want {
+			t.Errorf("canBeStandard(%q) = %v, want %v", pattern, got, want)
+		}
+	}
+}
+
+// The code in the functions of the standard library is left out. Everything else that is known about it has to stay the same.
+func TestLoad_StandardLibrary(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"m.go": "package m\n\nimport (\n\t_ \"image/png\"\n\t_ \"net/http\"\n)\n\nfunc F() int { return 1 }\n",
+	})
+	fa := NewFileAnalyzer(tempPkg, nil, WithModuleDir(dir))
+	complete, err := fa.loadPackages(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reduced, err := fa.loadPackages(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for path, pkgs := range complete.byPath {
+		if len(reduced.byPath[path]) != len(pkgs) {
+			t.Errorf("%s: loaded %d times, want %d", path, len(reduced.byPath[path]), len(pkgs))
+			continue
+		}
+		pkg, other := pkgs[0], reduced.byPath[path][0]
+		assertEqual(t, path+": names", other.Types.Scope().Names(), pkg.Types.Scope().Names())
+		if got, want := reduced.hasStartupCode(other), complete.hasStartupCode(pkg); got != want {
+			t.Errorf("%s: has startup code = %v, want %v", path, got, want)
+		}
+		if got, want := fmt.Sprint(linknames(other)), fmt.Sprint(linknames(pkg)); got != want {
+			t.Errorf("%s: linknames = %s, want %s", path, got, want)
+		}
+		functions, _ := bodies(pkg)
+		if got, _ := bodies(other); got != functions {
+			t.Errorf("%s: %d functions have a body, want %d", path, got, functions)
+		}
+	}
+
+	if functions, count := bodies(reduced.byPath["net/http"][0]); count != functions {
+		t.Errorf("net/http: %d statements in %d functions, want one in each", count, functions)
+	}
+	if got := reduced.byPath[tempPkg][0].Syntax[0].Decls[1].(*ast.FuncDecl).Body.List; len(got) != 1 {
+		t.Errorf("the function of the module has %d statements, want one", len(got))
+	} else if _, ok := got[0].(*ast.ReturnStmt); !ok {
+		t.Errorf("the function of the module has another statement than before: %T", got[0])
+	}
+}
+
+// A downloaded module can call a local one that replaces another. Then it has to be followed like the code of the user. The
+// module comes from a proxy in a folder. This changes the environment, so it can't run in parallel.
+func TestLoad_DownloadedModule(t *testing.T) {
+	const goMod = "module example.com/middle\n\ngo 1.22\n\nrequire example.com/base v1.0.0\n"
+	var module bytes.Buffer
+	w := zip.NewWriter(&module)
+	for name, content := range map[string]string{
+		"go.mod": goMod,
+		"m.go":   "package middle\n\nimport \"example.com/base\"\n\nfunc Call() int { return base.Value() }\n\nfunc Other() int { return 1 }\n",
+	} {
+		f, err := w.Create("example.com/middle@v1.0.0/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	proxy := writeModule(t, map[string]string{
+		"example.com/middle/@v/v1.0.0.info": `{"Version":"v1.0.0"}`,
+		"example.com/middle/@v/v1.0.0.mod":  goMod,
+		"example.com/middle/@v/v1.0.0.zip":  module.String(),
+	})
+	t.Setenv("GOPROXY", "file://"+filepath.ToSlash(proxy))
+	t.Setenv("GOSUMDB", "off")
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOFLAGS", "-mod=mod -modcacherw")
+
+	dir := writeModule(t, map[string]string{
+		"go.mod": "module " + tempPkg + "\n\ngo 1.22\n\nrequire (\n\texample.com/base v1.0.0\n\texample.com/middle v1.0.0\n)\n\n" +
+			"replace example.com/base => ./base\n",
+		"base/go.mod": "module example.com/base\n\ngo 1.22\n",
+		"base/b.go":   "package base\n\nfunc Value() int { return 1 }\n",
+		"p/p_test.go": "package p\n\nimport (\n\t\"testing\"\n\n\t\"example.com/middle\"\n)\n\n" +
+			"func TestCall(t *testing.T) { middle.Call() }\n\nfunc TestOther(t *testing.T) { middle.Other() }\n",
+	})
+	selected := selectPaths(loadModule(t, dir), filepath.Join(dir, "base", "b.go"))
+	assertEqual(t, "selected tests", sortedIDs(selected), []string{tempPkg + "/p.TestCall"})
 }
 
 // With only p as pattern, r is loaded just once: the variant that go test builds for the external tests of p.

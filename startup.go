@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/ezraisw/go-selectivetesting/internal/changes"
-	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -134,7 +133,7 @@ func (o *oldPackage) affectsOthers(pkg *packages.Package, inTest bool) bool {
 }
 
 func (o *oldPackage) isStandard(pkg *packages.Package) bool {
-	return len(pkg.GoFiles) > 0 && util.IsBelow(pkg.GoFiles[0], filepath.Join(o.goroot, "src"))
+	return len(pkg.GoFiles) > 0 && isBelowGoroot(o.goroot, pkg.GoFiles[0])
 }
 
 // canHaveChanged reports whether a package can have been different in the old version.

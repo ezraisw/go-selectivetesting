@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/build"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"os/exec"
@@ -31,11 +32,31 @@ type loaded struct {
 }
 
 func (fa *FileAnalyzer) load() (*loaded, error) {
+	return fa.loadPackages(slices.ContainsFunc(fa.patterns, fa.canBeStandard))
+}
+
+// canBeStandard reports whether a pattern can match packages of the standard library, judged by its form. The import paths
+// of other modules have a dot in their first part, unless it is the one of the user. So do relative paths.
+func (fa *FileAnalyzer) canBeStandard(pattern string) bool {
+	first, _, _ := strings.Cut(filepath.ToSlash(pattern), "/")
+	return !strings.Contains(first, ".") && !filepath.IsAbs(pattern) && !util.IsSubPackage(fa.basePkg, strings.TrimSuffix(pattern, "/..."))
+}
+
+// loadPackages loads the packages that match the patterns, and everything that they depend on. Unless complete is set, the
+// code in the functions of the standard library is left out, which saves time and a lot of memory. None of it uses the code
+// of the user, so only its declarations matter. If it turns out that a package of the standard library is followed itself,
+// everything is loaded again.
+func (fa *FileAnalyzer) loadPackages(complete bool) (*loaded, error) {
+	parse := fa.parseFile
+	if complete {
+		parse = nil // The default.
+	}
 	roots, err := packages.Load(&packages.Config{
-		Dir: fa.moduleDir,
+		Dir:       fa.moduleDir,
+		ParseFile: parse,
 		Mode: packages.NeedCompiledGoFiles |
 			packages.NeedDeps |
-			packages.NeedEmbedFiles | // Reports patterns that match no file as errors.
+			packages.NeedEmbedFiles | // Also reports patterns that match no file as errors.
 			packages.NeedEmbedPatterns |
 			packages.NeedFiles |
 			packages.NeedForTest |
@@ -80,11 +101,42 @@ func (fa *FileAnalyzer) load() (*loaded, error) {
 		}
 	})
 
+	// The code of a package that is followed always matters.
+	if !complete && slices.ContainsFunc(l.graph, func(pkg *packages.Package) bool { return slices.ContainsFunc(pkg.GoFiles, fa.isStandard) }) {
+		return fa.loadPackages(true)
+	}
 	if err := packageErrors(roots, l.graph); err != nil {
 		return nil, err
 	}
 	return l, nil
 }
+
+// parseFile parses a file for loadPackages, without the code in its functions if it is part of the standard library.
+func (fa *FileAnalyzer) parseFile(fset *token.FileSet, name string, content []byte) (*ast.File, error) {
+	file, err := parser.ParseFile(fset, name, content, parser.AllErrors|parser.ParseComments)
+	if file == nil || !fa.isStandard(name) {
+		return file, err
+	}
+	for _, d := range file.Decls {
+		// A function without a body is implemented somewhere else, so the others have to keep theirs. An endless loop is
+		// valid whatever the function returns.
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
+			start, end := fn.Body.Lbrace, fn.Body.Rbrace
+			fn.Body.List = []ast.Stmt{&ast.ForStmt{For: start, Body: &ast.BlockStmt{Lbrace: start, Rbrace: end}}}
+		}
+	}
+	return file, err
+}
+
+// isStandard reports whether a file is part of the standard library. If the go command doesn't say where that is, none is.
+// Then loading only takes longer, so the error doesn't matter here.
+func (fa *FileAnalyzer) isStandard(file string) bool {
+	ctx, err := fa.buildContext()
+	return err == nil && isBelowGoroot(ctx.GOROOT, file)
+}
+
+// isBelowGoroot reports whether a file is part of the standard library, given the folder of Go. It is false for "".
+func isBelowGoroot(goroot, file string) bool { return util.IsBelow(file, filepath.Join(goroot, "src")) }
 
 // askBuildContext asks the go command for the settings that decide which files it builds. The ones that this program was
 // built with can differ, for example through GOFLAGS or -race.

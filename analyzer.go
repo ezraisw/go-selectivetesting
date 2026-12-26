@@ -96,10 +96,8 @@ func (fa *FileAnalyzer) Load() error {
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(fa.changed, func(file changes.File) bool { return file.Origin == changes.Compared }) {
-		// Ask while the packages load. If it fails, classify gets the error.
-		go func() { _, _ = fa.buildContext() }()
-	}
+	// Ask while the go command lists the packages, because the answer is needed to parse them.
+	go fa.buildContext()
 
 	l, err := fa.load()
 	if err != nil {

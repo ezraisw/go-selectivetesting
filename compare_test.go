@@ -1,6 +1,8 @@
 package selectivetesting
 
 import (
+	"errors"
+	"go/build"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -224,7 +226,7 @@ func TestBuildContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	fa := loadModule(t, dir)
-	fa.buildFlags = []string{"-unknown"}
+	fa.buildContext = func() (*build.Context, error) { return nil, errors.New("unknown") }
 	file := changes.File{Path: filepath.Join(dir, "m.go"), Old: []byte("package m\n"), Origin: changes.Compared}
 	assertEqual(t, "without settings", sortedIDs(fa.follow(fa.classify([]changes.File{file}))), []string{tempPkg + ".TestIt"})
 }
