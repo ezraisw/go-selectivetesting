@@ -24,7 +24,7 @@ var compareCases = map[string]map[string][]string{
 		"moved": {"m/c.TestOne", "m/c.TestValue"}, "added": {"m/c.TestOne", "m/c.TestValue"},
 		"withoutc": {},
 	},
-	"compiler-errors": {"embedtype": {}}, // A known exception, see missedByComparing.
+	"compiler-errors": {"embedtype": {}}, // A known exception, see knownByComparing.
 	"everyday": {
 		"newimport":    {}, // It brings in a package, but no startup code.
 		"othertouched": {"m/p.TestN"}, "alone": {"m/p.TestN"}, "renamedfile": {},
@@ -82,7 +82,7 @@ var compareCases = map[string]map[string][]string{
 		"local":    {"m/app.TestDrivers", "m/app.TestOther"}, "localagain": {},
 		"intest": {"m/test.TestA"},
 	},
-	"init-order": {"import": {}}, // A known exception, see missedByComparing.
+	"init-order": {"import": {}}, // A known exception, see knownByComparing.
 	"methods": {
 		"marshal": {"m/p.TestMoney"}, "hiding": {"m/p.TestOuter"},
 		"alias": {"m/p.TestT"}, "withalias": {"m/p.TestT"}, "pointeralias": {"m/p.TestU"},

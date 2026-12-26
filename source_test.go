@@ -3,7 +3,6 @@ package selectivetesting
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -62,8 +61,7 @@ func TestChangesFromDiff(t *testing.T) {
 
 			want := r.changesSince("", "HEAD")
 			for _, args := range [][]string{{}, {"--no-renames"}, {"-U0"}, {"--binary"}} {
-				cmd := slices.Concat([]string{"diff"}, args, []string{"HEAD"})
-				files, err := changesFromDiff([]byte(r.git(cmd...)+"\n"), r.dir)
+				files, err := changesFromDiff(r.diff(append(args, "HEAD")...), r.dir)
 				if err != nil {
 					t.Errorf("%q: %v", args, err)
 					continue
@@ -124,7 +122,7 @@ func TestDiff(t *testing.T) {
 		"app/p/p_test.go": "package p\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) { One() }\n\nfunc TestTwo(t *testing.T) { Two() }\n",
 	})
 	r.write(map[string]string{"app/p/p.go": "package p\n\nfunc One() int { return 1 }\n\nfunc Two() int { return 3 }\n"})
-	diff := []byte(r.git("diff") + "\n")
+	diff := r.diff()
 	load := func(files []string, options ...Option) (*FileAnalyzer, error) {
 		fa := NewFileAnalyzer(tempPkg, files, append([]Option{WithModuleDir(filepath.Join(r.dir, "app"))}, options...)...)
 		return fa, fa.Load()

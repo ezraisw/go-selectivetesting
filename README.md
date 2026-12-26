@@ -1,6 +1,10 @@
 # go-selectivetesting
 
-Perform selective testing on a Go project based on a list of input files and usage information.
+Run only the tests of a Go project that a change can affect. The change comes from git, a diff or a list of files.
+
+```
+$ selectivetesting -since=origin/main -gotestrun
+```
 
 ## What to Expect
 
@@ -15,7 +19,9 @@ This holds when `-depth` is not limited, for the operating system, architecture 
 - Assembly that calls a Go function of another package.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
 - Mistakes that only the compiler reports, but not Go's type checker, such as `go:embed` for a variable of the wrong type. Run `go build ./...` separately.
-- What a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
+- With `-since`: files that git ignores and that were deleted, because nothing shows that they existed. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
+- With `-diff`: whatever the diff doesn't show, such as untracked files, generated files that git ignores, or what options like `-w` hide.
+- With a list of files: what a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
 [EXPECTATIONS.md](testdata/playground/EXPECTATIONS.md) shows this on a small shop: which tests each kind of change selects, and why. The tests of this repository check that it is true.
 
@@ -34,7 +40,7 @@ $ go install github.com/ezraisw/go-selectivetesting/cmd/selectivetesting@latest
 The following flag arguments can be passed in to the CLI command.
 
 ```
-$ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." pkg/package1/changedfile1.go pkg/package1/changedfile2.go pkg/package2/changedfile3.go
+$ selectivetesting -since=origin/main -prettyoutput -patterns="./..."
 ```
 
 - `-analyzeroutpath=<string>`
@@ -47,6 +53,8 @@ $ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." pkg/packa
   Config file to use for command configuration.
 - `-depth=<int>`
   Maximum depth of the test search from input files. Unlimited if not set, or if 0 or less. With a limit, affected tests that are further away are missed, and the search is not faster.
+- `-diff=<string>`
+  File with a unified diff to take the changes from. Use `-` for stdin. See [Finding the Changes](#finding-the-changes).
 - `-gotestargs=<string>`
   The arguments to pass to the go test command, separated by spaces. Quote arguments that contain spaces, e.g. `-gotestargs="-v -ldflags='-s -w'"`. The arguments will be put at the end of the command.
 - `-gotestparallel=int`
@@ -62,7 +70,9 @@ $ selectivetesting -relativepath="../" -prettyoutput -patterns="./..." pkg/packa
 - `-prettyoutput`
   Whether to output indented json. Will be ignored if -gotestrun is set.
 - `-relativepath=<string>`
-  Relative path from current working directory for input files.
+  Relative path from current working directory for input files, and for the paths in a diff.
+- `-since=<string>`
+  Commit, branch or tag to compare with, such as `origin/main`. Finds the changes with git. See [Finding the Changes](#finding-the-changes).
 - `-testall`
   Override output with list of all packages within its groups.
 - `-outputemptygroups`
@@ -72,6 +82,7 @@ A configuration JSON file can also be passed in instead with `-cfgpath=<string>`
 
 ```json
 {
+  "since": "origin/main",
   "relativePath": "../",
   "prettyOutput": true,
   "patterns": ["./..."],
@@ -129,9 +140,54 @@ A configuration JSON file can also be passed in instead with `-cfgpath=<string>`
 }
 ```
 
+### Finding the Changes
+
+There are three ways. Use only one of them, also counting what is in the configuration file.
+
+| | When to use it | What it knows |
+|---|---|---|
+| `-since=origin/main` | **Usually.** Needs git and the history up to the common commit | The old and the new version of every file |
+| `-diff=change.diff` | If git can't find the change by itself, or isn't there | The same, but only for the files in the diff |
+| `a.go b.sql` | If another tool lists the changed files | Only the new version |
+
+Knowing the old version is more accurate: if one function of a file changed, only the tests that use this function are selected, not those of the whole file. It also finds tests that are affected by something that was removed.
+
+#### With git
+
+`-since` compares the files on disk with the commit where your branch left the other one. Changes that aren't committed count too, also in files that git doesn't track yet, and in the whole repository. So let git ignore files that don't belong to the project, such as logs. Otherwise they are unknown files, which select all tests. In GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0 # Get the history. Without it, the common commit is missing.
+- run: selectivetesting -since="origin/$GITHUB_BASE_REF" -gotestrun
+```
+
+`GITHUB_BASE_REF` is only set for pull requests. After merging, run all tests.
+
+Some files are used by the build, but git doesn't show whether they changed. They count as changed on every run, with a note on stderr:
+
+- Files that git ignores and that are compiled or embedded, such as generated code or a built frontend.
+- Symlinks to files outside of the repository, and local modules outside of it.
+
+If such a file can only change together with one that git knows, add it to `-ignore`. With `-ignore=*.pb.go`, for example, generated code doesn't count any more, but a change of its `.proto` file still selects all tests, or those that `miscUsages` says.
+
+#### With a diff
+
+`-diff` takes the output of `git diff`, `diff -u` and similar tools. The files on disk have to be the new version, because undoing the diff gives the old one. If they don't match, the command fails.
+
+```
+$ git diff --merge-base origin/main > /tmp/change.diff
+$ selectivetesting -diff=/tmp/change.diff
+```
+
+`-diff=-` reads from stdin. In scripts, a file is safer: if the command before a pipe fails, that can go unnoticed, and an empty diff selects nothing, with only a note on stderr.
+
+`git diff` leaves out files that git doesn't track yet. Run `git add -N .` before it to include them.
+
 ### Input Files
 
-Pass every changed file, not only Go files. All rules that know a file are added together:
+This is what each changed file selects. If you pass a list, it needs every changed file, not only Go files. All rules that know a file are added together:
 
 | Changed file | Selected tests |
 |---|---|
@@ -145,6 +201,11 @@ Pass every changed file, not only Go files. All rules that know a file are added
 | Folder with packages or a module in it, which is how git lists a changed submodule | All, with a note on stderr |
 | None of these, in another local module | All that depend on that module |
 | None of these | **All**, with a note on stderr |
+
+With `-since` or `-diff`, two of these rules are more accurate:
+
+- **Go files:** only declarations that were added, changed or removed count. Formatting, comments, and moving code to another file don't. Changed imports count if they add or remove startup code. For a file that uses cgo, this only applies while its C code is the same.
+- **`go.mod` and `go.sum`:** another version of a dependency selects the tests that depend on it. All other changes, such as the Go version or a `replace`, still select all. So does any change to `go.mod` while a `go.work` is used, or if it is for a Go version before 1.17.
 
 If no rule knows a file, it is left out only if it can't matter:
 
@@ -263,3 +324,15 @@ If you instead want to do your own procedures, you can follow these instructions
 ```
 $ go get github.com/ezraisw/go-selectivetesting
 ```
+
+### Example
+
+```go
+fa := selectivetesting.NewFileAnalyzer("github.com/you/project", nil, selectivetesting.WithSince("origin/main"))
+if err := fa.Load(); err != nil {
+	return err
+}
+testedPkgs, count := fa.DetermineTests()
+```
+
+Instead of `WithSince`, use `WithDiff`, or pass the changed files in place of `nil`.

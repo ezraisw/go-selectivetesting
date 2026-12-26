@@ -1,0 +1,15 @@
+Nothing uses maxEntries, but its value is computed before any test runs.
+-- cache/limit.go --
+package cache
+
+import "strconv"
+
+var maxEntries = mustParse("many")
+
+func mustParse(number string) int {
+	n, err := strconv.Atoi(number)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}

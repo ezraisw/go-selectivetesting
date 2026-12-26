@@ -1,0 +1,3 @@
+encoding/json falls back to the fields of Amount.
+-- money/json.go --
+DELETE

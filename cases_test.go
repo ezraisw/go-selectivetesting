@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -109,6 +110,13 @@ var changeCases = map[string]map[string][]string{
 	},
 }
 
+// moreByComparing are the tests that an edit selects if both versions are compared, but not with a list of files. Both
+// edits remove startup code, see knownByList.
+var moreByComparing = map[string][]string{
+	"startup-code/deletedinit":  {"m/q.TestNotExtra", "m/q.TestRegistered"},
+	"startup-code/stopsrunning": {"m/q.TestNotExtra", "m/q.TestRegistered"},
+}
+
 // changeCase is a module from testdata/cases or testdata/compare with one of its edits applied.
 type changeCase struct {
 	dir        string
@@ -127,6 +135,30 @@ func (c changeCase) paths() []string {
 		paths = append(paths, file.path)
 	}
 	return paths
+}
+
+// writeChange writes a file, or removes it if the new content is DELETE. It returns the file with its old content.
+func writeChange(t *testing.T, root, name string, data []byte) changedFile {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(name))
+	old, err := os.ReadFile(path)
+	if err != nil {
+		old = nil
+	}
+	file := changedFile{path: path, old: old, origin: compared}
+	if strings.TrimSpace(string(data)) == "DELETE" {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return file
 }
 
 // applyCase writes the module of an archive to a temporary folder, and then makes the edit. If edit is "", it doesn't.
@@ -173,30 +205,9 @@ func applyCase(t *testing.T, folder, name, edit string) changeCase {
 		}
 	}
 
-	write := func(name string, data []byte) changedFile {
-		path := filepath.Join(root, filepath.FromSlash(name))
-		old, err := os.ReadFile(path)
-		if err != nil {
-			old = nil
-		}
-		file := changedFile{path: path, old: old, origin: compared}
-		if strings.TrimSpace(string(data)) == "DELETE" {
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			return file
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return file
-	}
 	for _, file := range archive.Files {
 		if !strings.HasPrefix(file.Name, "@") {
-			write(file.Name, file.Data)
+			writeChange(t, root, file.Name, file.Data)
 		}
 		if strings.HasSuffix(file.Name, "_amd64.s") && runtime.GOARCH != "amd64" {
 			t.Skip("the assembly is for amd64")
@@ -216,7 +227,7 @@ func applyCase(t *testing.T, folder, name, edit string) changeCase {
 	}
 	for _, file := range archive.Files {
 		if name, ok := strings.CutPrefix(file.Name, "@"+edit+"/"); ok {
-			c.changed = append(c.changed, write(name, file.Data))
+			c.changed = append(c.changed, writeChange(t, root, name, file.Data))
 		}
 	}
 	if len(c.changed) == 0 {
@@ -285,7 +296,18 @@ func eachCase(t *testing.T, folder string, cases map[string]map[string][]string,
 func TestCases(t *testing.T) {
 	t.Parallel()
 	eachCase(t, "cases", changeCases, func(t *testing.T, c changeCase, want []string) {
-		assertEqual(t, "selected tests", shortIDs(selectPaths(c.load(t), c.paths()...)), want)
+		fa := c.load(t)
+		assertEqual(t, "selected tests", shortIDs(selectPaths(fa, c.paths()...)), want)
+
+		// Knowing the old version, too, can only leave out tests, unless something is gone.
+		more := []string{}
+		for _, test := range shortIDs(fa.follow(fa.classify(c.changed))) {
+			if !slices.Contains(want, test) {
+				more = append(more, test)
+			}
+		}
+		edit := strings.TrimPrefix(t.Name(), "TestCases/")
+		assertEqual(t, "tests that only comparing selects", more, append([]string{}, moreByComparing[edit]...))
 	})
 }
 

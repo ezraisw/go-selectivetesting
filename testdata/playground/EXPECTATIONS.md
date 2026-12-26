@@ -19,7 +19,9 @@ Exceptions:
 - Assembly that calls a Go function of another package.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
 - Mistakes that only the compiler reports, but not Go's type checker, such as `go:embed` for a variable of the wrong type. Run `go build ./...` separately.
-- What a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
+- With `-since`: files that git ignores and that were deleted, because nothing shows that they existed. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
+- With `-diff`: whatever the diff doesn't show, such as untracked files, generated files that git ignores, or what options like `-w` hide.
+- With a list of files: what a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
 ## When a file changes
 
@@ -50,3 +52,19 @@ A row marked "known miss" describes what should happen, but doesn't yet. Its che
 | `go.mod` | `*` | | | Any dependency may have changed |
 | `config.yaml` | `*` | | | No rule knows this file |
 | `README.md` | nothing | `*` | | On the ignore list |
+
+## When comparing versions
+
+With `-since` or `-diff`, the old version of a file is known too. Then only what is different counts. The first column names an edit of the shop in `testdata/edits/`. Each one is checked both ways.
+
+| Edit | Must select | Must not select | Status | Why |
+|---|---|---|---|---|
+| `add-function` | nothing | `*` | | Nothing calls it yet |
+| `move-and-reformat` | nothing | `*` | | The code is the same |
+| `change-one-function` | `store.TestSave`, `order.TestServiceSuite`, `httpapi.TestGetOrder` | `order.TestPlaceWithMock`, `pricing`, `shipping` | | Only `Memory.Find` is different |
+| `change-one-test` | `shipping.TestCost` | `shipping.TestFree`, `money` | | The other tests in the file are the same |
+| `change-half-price` | `pricing`, `order`, `httpapi` | `money`, `store`, `shipping` | | An `init` function registers `half`, so any dependent can reach it |
+| `remove-marshal-json` | `httpapi.TestGetOrder` | `shipping`, `cache` | | The new code doesn't show it, but the JSON is different |
+| `replace-import` | `order`, `httpapi.TestGetOrder` | `pricing`, `store`, `shipping` | | The code looks the same, but calls another package |
+| `initializer-panics` | `cache`, `store`, `order`, `httpapi` | `money`, `pricing`, `shipping` | | The test programs crash before any test runs |
+| `update-module` | `shipping` | `money`, `store`, `shop` | | Nothing else depends on `rates` |

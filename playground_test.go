@@ -7,6 +7,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -20,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/ezraisw/go-selectivetesting/internal/util"
+	"golang.org/x/tools/txtar"
 )
 
 const (
@@ -171,16 +175,24 @@ func runsHere(t *testing.T, change string) bool {
 	return true
 }
 
-// expectations reads the table of EXPECTATIONS.md, without the rows that don't apply to this platform.
-func expectations(t *testing.T, all map[testID]struct{}) []expectation {
+// The sections of EXPECTATIONS.md that have a table.
+const (
+	fileTable = "When a file changes"
+	editTable = "When comparing versions"
+)
+
+// expectations reads the table in a section of EXPECTATIONS.md, without the rows that don't apply to this platform.
+func expectations(t *testing.T, section string, all map[testID]struct{}) []expectation {
 	t.Helper()
 	data, err := os.ReadFile(playgroundPath(t, "EXPECTATIONS.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, text, _ := strings.Cut(string(data), "\n## "+section+"\n")
+	text, _, _ = strings.Cut(text, "\n## ")
 
 	var rows []expectation
-	for _, line := range strings.Split(string(data), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		if !strings.HasPrefix(line, "| `") {
 			continue
 		}
@@ -194,7 +206,11 @@ func expectations(t *testing.T, all map[testID]struct{}) []expectation {
 		}
 
 		row := expectation{change: strings.Trim(cells[0], "`"), noneAtAll: cells[1] == "nothing"}
-		if _, err := os.Stat(playgroundPath(t, row.change)); err != nil {
+		file := playgroundPath(t, row.change)
+		if section == editTable {
+			file = editPath(row.change)
+		}
+		if _, err := os.Stat(file); err != nil {
 			t.Errorf("the table names a missing file: %v", err)
 		}
 		switch cells[3] {
@@ -214,9 +230,36 @@ func expectations(t *testing.T, all map[testID]struct{}) []expectation {
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
-		t.Fatal("EXPECTATIONS.md has no table")
+		t.Fatalf("EXPECTATIONS.md has no table in the section %q", section)
 	}
 	return rows
+}
+
+// check compares the selected tests with a row of the table.
+func (row expectation) check(t *testing.T, selected map[testID]struct{}) {
+	t.Helper()
+	missed := make(map[testID]struct{})
+	for id := range row.must {
+		if _, ok := selected[id]; !ok {
+			missed[id] = struct{}{}
+		}
+	}
+	switch {
+	case row.knownMiss && len(missed) == 0:
+		t.Errorf("remove the mark: %s", row.change)
+	case !row.knownMiss && len(missed) > 0:
+		t.Errorf("missed %v", sortedIDs(missed))
+	}
+
+	wrong := make(map[testID]struct{})
+	for id := range row.mustNot {
+		if _, ok := selected[id]; ok {
+			wrong[id] = struct{}{}
+		}
+	}
+	if len(wrong) > 0 {
+		t.Errorf("selected without need: %v", sortedIDs(wrong))
+	}
 }
 
 func sortedIDs(ids map[testID]struct{}) []string {
@@ -231,33 +274,111 @@ func sortedIDs(ids map[testID]struct{}) []string {
 func TestPlayground_Table(t *testing.T) {
 	t.Parallel()
 	fa := loadPlayground(t)
-	for _, row := range expectations(t, allTests(t)) {
+	for _, row := range expectations(t, fileTable, allTests(t)) {
+		t.Run(row.change, func(t *testing.T) { row.check(t, selectFiles(t, fa, row.change)) })
+	}
+}
+
+func editPath(name string) string { return filepath.Join("testdata", "edits", name+".txtar") }
+
+// editNames returns the names of the edits in testdata/edits.
+func editNames(t *testing.T) []string {
+	t.Helper()
+	names, err := filepath.Glob(editPath("*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range names {
+		names[i] = strings.TrimSuffix(filepath.Base(name), ".txtar")
+	}
+	return names
+}
+
+// applyEdit makes an edit of testdata/edits in a copy of the playground, and returns the changed files.
+func applyEdit(t *testing.T, dir, name string) []changedFile {
+	t.Helper()
+	archive, err := txtar.ParseFile(editPath(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed []changedFile
+	for _, file := range archive.Files {
+		changed = append(changed, writeChange(t, dir, file.Name, file.Data))
+	}
+	return changed
+}
+
+// TestPlayground_Edits checks the second table: each edit with git, and as a diff.
+func TestPlayground_Edits(t *testing.T) {
+	t.Parallel()
+	rows := expectations(t, editTable, allTests(t))
+	var named []string
+	for _, row := range rows {
+		named = append(named, row.change)
 		t.Run(row.change, func(t *testing.T) {
-			selected := selectFiles(t, fa, row.change)
+			t.Parallel()
+			r := newRepo(t, nil)
+			if err := os.CopyFS(r.dir, os.DirFS(playgroundPath(t))); err != nil {
+				t.Fatal(err)
+			}
+			r.commit("shop")
+			applyEdit(t, r.dir, row.change)
 
-			missed := make(map[testID]struct{})
-			for id := range row.must {
-				if _, ok := selected[id]; !ok {
-					missed[id] = struct{}{}
+			check := func(source Option) {
+				t.Helper()
+				fa := NewFileAnalyzer(playgroundPkg, nil, WithModuleDir(r.dir), source)
+				if err := fa.Load(); err != nil {
+					t.Fatal(err)
 				}
+				row.check(t, fa.follow(fa.classify(fa.changed)))
+				assertEqual(t, "notes", append([]string{}, fa.Notes()...), []string{})
 			}
-			switch {
-			case row.knownMiss && len(missed) == 0:
-				t.Errorf("remove the mark: %s", row.change)
-			case !row.knownMiss && len(missed) > 0:
-				t.Errorf("missed %v", sortedIDs(missed))
-			}
-
-			wrong := make(map[testID]struct{})
-			for id := range row.mustNot {
-				if _, ok := selected[id]; ok {
-					wrong[id] = struct{}{}
-				}
-			}
-			if len(wrong) > 0 {
-				t.Errorf("selected without need: %v", sortedIDs(wrong))
-			}
+			check(WithSince("HEAD"))
+			r.git("add", "-A") // A diff has no untracked files.
+			check(WithDiff(r.diff("HEAD"), r.dir))
 		})
+	}
+	sort.Strings(named)
+	assertEqual(t, "edits in the table", named, editNames(t))
+}
+
+// TestPlayground_Comparison checks that comparing finds a changed function: it has to select the same as following that
+// function alone.
+func TestPlayground_Comparison(t *testing.T) {
+	t.Parallel()
+	fa := loadPlayground(t)
+	functions := 0
+	for file := range fa.index.files {
+		if filepath.Ext(file) != ".go" {
+			continue
+		}
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, file, content, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range parsed.Decls {
+			fn, ok := node.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			d := fa.graph.declAtLine(file, fset.Position(fn.Pos()).Line)
+			if d == nil {
+				continue // Its package isn't in the graph.
+			}
+			functions++
+			body := fset.Position(fn.Body.Lbrace).Offset + 1
+			old := string(content[:body]) + " _ = 0;" + string(content[body:])
+			selected := sortedIDs(fa.follow(fa.classify([]changedFile{{file, []byte(old), compared}})))
+			assertEqual(t, fa.relativePath(file)+": "+d.name, selected, sortedIDs(fa.follow(impact{decls: []*decl{d}})))
+		}
+	}
+	if functions < 50 {
+		t.Errorf("compared only %d functions", functions)
 	}
 }
 
@@ -513,7 +634,7 @@ func TestPlayground_Imports(t *testing.T) {
 func TestPlayground_Repeatable(t *testing.T) {
 	t.Parallel()
 	dir := playgroundPath(t)
-	rows := expectations(t, allTests(t))
+	rows := expectations(t, fileTable, allTests(t))
 
 	results := make([]string, 5)
 	var wg sync.WaitGroup

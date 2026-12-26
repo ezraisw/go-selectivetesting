@@ -1,0 +1,29 @@
+Add moves to another file, New is written on several lines, and the comments are different.
+-- money/amount.go --
+package money
+
+// Amount is an amount of money.
+type Amount struct {
+	Cents int
+}
+
+// New returns an amount in cents.
+func New(cents int) Amount {
+	return Amount{
+		Cents: cents,
+	}
+}
+-- money/json.go --
+package money
+
+import "fmt"
+
+// Add returns the sum of two amounts.
+func (a Amount) Add(b Amount) Amount {
+	return Amount{Cents: a.Cents + b.Cents}
+}
+
+// MarshalJSON writes the amount in dollars. Only encoding/json calls it.
+func (a Amount) MarshalJSON() ([]byte, error) {
+	return []byte(fmt.Sprintf(`"%d.%02d"`, a.Cents/100, a.Cents%100)), nil
+}

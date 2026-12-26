@@ -1,0 +1,34 @@
+Place still calls pricing.Apply, but that is a function of another package now.
+-- order/service.go --
+package order
+
+import (
+	"errors"
+
+	"example.com/shop/money"
+	"example.com/shop/sale/pricing"
+	"example.com/shop/store"
+)
+
+type Service struct{ orders store.OrderStore }
+
+func New(orders store.OrderStore) *Service { return &Service{orders: orders} }
+
+// Place saves an order after applying a discount to its total.
+func (s *Service) Place(id string, total money.Amount, discount string) error {
+	if total.Cents > money.MaxCents {
+		return errors.New("total is too high")
+	}
+	discounted, err := pricing.Apply(discount, total)
+	if err != nil {
+		return err
+	}
+	return s.orders.Save(store.Order{ID: id, Total: discounted})
+}
+-- sale/pricing/pricing.go --
+package pricing
+
+import "example.com/shop/money"
+
+// Apply gives everyone the same price.
+func Apply(string, money.Amount) (money.Amount, error) { return money.New(99), nil }

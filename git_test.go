@@ -32,7 +32,19 @@ func newRepo(t *testing.T, files map[string]string) repo {
 	return r
 }
 
+// git runs a git command and returns its output without the white space around it.
 func (r repo) git(args ...string) string {
+	r.t.Helper()
+	return strings.TrimSpace(string(r.run(args...)))
+}
+
+// diff returns the output of git diff as it is. White space at the end can belong to the last line of a file.
+func (r repo) diff(args ...string) []byte {
+	r.t.Helper()
+	return r.run(append([]string{"diff"}, args...)...)
+}
+
+func (r repo) run(args ...string) []byte {
 	r.t.Helper()
 	// The configuration of the user is turned off in TestMain.
 	args = slices.Concat([]string{
@@ -44,7 +56,7 @@ func (r repo) git(args ...string) string {
 	if err != nil {
 		r.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
-	return strings.TrimSpace(string(out))
+	return out
 }
 
 // write writes files, or removes those with the content DELETE.

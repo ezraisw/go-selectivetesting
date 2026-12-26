@@ -1,0 +1,6 @@
+Nothing calls Sub yet.
+-- money/sub.go --
+package money
+
+// Sub returns the difference of two amounts.
+func Sub(a, b Amount) Amount { return New(a.Cents - b.Cents) }
