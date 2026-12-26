@@ -287,11 +287,16 @@ func TestParse_PlainDiff(t *testing.T) {
 @@ -1 +1 @@
 -a
 +b
-Only in new: something
---- gone.go	2026-12-26 10:00:00.000000000 +0100
+--- /abs/old/gone.go	2026-12-26 10:00:00.000000000 +0100
 +++ gone.go	1970-01-01 01:00:00.000000000 +0100
 @@ -1 +0,0 @@
 -a
+Binary files old/pic and x.bin and new/pic and x.bin differ
+--- edited.go.orig	2026-12-26 10:00:00.000000000 +0100
++++ edited.go	2026-12-26 11:00:00.000000000 +0100
+@@ -1 +1 @@
+-a
++b
 --- added.go	1969-12-31 19:00:00.000000000 -0500
 +++ added.go	2026-12-26 11:00:00.000000000 +0100
 @@ -0,0 +1 @@
@@ -302,9 +307,75 @@ Only in new: something
 -a
 +b
 `))
-	want := []string{" -> added.go", "gone.go -> ", "old/dir/x y.go -> new/dir/x y.go", "without/date.go -> without/date.go"}
+	// The new name is the one that is relative to the files on disk.
+	want := []string{
+		" -> added.go", "edited.go -> edited.go", "gone.go -> ", "new/dir/x y.go -> new/dir/x y.go",
+		"new/pic and x.bin -> new/pic and x.bin binary", "without/date.go -> without/date.go",
+	}
 	if got := describe(files); err != nil || !slices.Equal(got, want) {
 		t.Errorf("%v\n got %q\nwant %q", err, got, want)
+	}
+
+	// Mercurial has the prefixes of git, but not its header.
+	files, err = Parse([]byte(`diff -r 3f2a1c a/x.go
+--- a/a/x.go	Sat Dec 26 10:00:00 2026 +0100
++++ b/a/x.go	Sat Dec 26 11:00:00 2026 +0100
+@@ -1,1 +1,1 @@
+-a
++b
+diff -r 3f2a1c gone.go
+--- a/gone.go	Sat Dec 26 10:00:00 2026 +0100
++++ /dev/null	Thu Jan 01 00:00:00 1970 +0000
+@@ -1,1 +0,0 @@
+-a
+diff -r 3f2a1c added.go
+--- /dev/null	Thu Jan 01 00:00:00 1970 +0000
++++ b/added.go	Sat Dec 26 11:00:00 2026 +0100
+@@ -0,0 +1,1 @@
++a
+`))
+	want = []string{" -> added.go", "a/x.go -> a/x.go", "gone.go -> "}
+	if got := describe(files); err != nil || !slices.Equal(got, want) {
+		t.Errorf("Mercurial: %v\n got %q\nwant %q", err, got, want)
+	}
+}
+
+// Without -N, diff only names the files that one side doesn't have, in the language of the user. Skipping such a line would
+// hide a change.
+func TestParse_OnlyOneSide(t *testing.T) {
+	t.Parallel()
+	const file = "--- old/a.go\n+++ new/a.go\n@@ -1 +1 @@\n-a\n+b\n"
+	const command = "diff -ru old/a.go new/a.go\n"
+	for _, c := range []struct{ diff, want string }{
+		{"Only in old: gone.go\n" + file, `line 1: "Only in old: gone.go"`},
+		{command + file + "Only in old: gone.go\n", `line 7: "Only in old: gone.go"`},
+		{"Nur in old: gone.go.\n" + command + file, `line 1: "Nur in old: gone.go."`},
+		{command + file + "Binärdateien old/pic und new/pic sind verschieden.\n", `line 7: "Binärdateien old/pic und new/pic sind verschieden."`},
+		{"Only in old: gone.go\n", `line 1: "Only in old: gone.go"`},
+	} {
+		want := c.want + ` doesn't show what changed. Use git diff, or diff with -N and LC_ALL=C`
+		if files, err := Parse([]byte(c.diff)); err == nil || err.Error() != want {
+			t.Errorf("%q:\n got %+v and error %v\nwant %s", c.diff, files, err, want)
+		}
+	}
+
+	// This is only text in front of a diff of git.
+	const prose = "Only in rare cases: this.\n\ndiff -u is what it uses.\n"
+	if files, err := Parse([]byte(prose + "diff --git a/f.go b/f.go\n--- a/f.go\n+++ b/f.go\n@@ -1 +1 @@\n-a\n+b\n")); err != nil || len(files) != 1 {
+		t.Errorf("text in front: %+v, %v", files, err)
+	}
+}
+
+// PowerShell can put a byte order mark in front.
+func TestParse_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+	const diff = "\xef\xbb\xbfdiff --git a/a.go b/b.go\nsimilarity index 100%\nrename from a.go\nrename to b.go\n"
+	files, err := Parse([]byte(diff))
+	if got, want := describe(files), []string{"a.go -> b.go"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v\n got %q\nwant %q", err, got, want)
+	}
+	if files, err := Parse([]byte("\xef\xbb\xbf\n")); err != nil || len(files) > 0 {
+		t.Errorf("empty input: %+v, %v", files, err)
 	}
 }
 

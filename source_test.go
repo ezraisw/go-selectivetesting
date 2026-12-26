@@ -114,6 +114,69 @@ func TestChangesFromDiff_Errors(t *testing.T) {
 	}
 }
 
+// Other tools can write absolute paths, and a file system can take "A.go" and "a.go" for the same file.
+func TestChangesFromDiff_Paths(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.go")
+	if err := os.WriteFile(path, []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := changesFromDiff([]byte("--- /elsewhere/a.go\n+++ "+path+"\n@@ -1 +1 @@\n-old\n+new\n"), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, "absolute", repo{t, dir}.describe(files), []string{"a.go: old"})
+
+	if err := os.Link(path, filepath.Join(dir, "A.go")); err != nil { // Under both names, like there.
+		t.Skip(err)
+	}
+	files, err = changesFromDiff([]byte("diff --git a/A.go b/a.go\nsimilarity index 100%\nrename from A.go\nrename to a.go\n"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, "upper and lower case", repo{t, dir}.describe(files), []string{"A.go: new", "a.go: -"})
+}
+
+// If a diff only deletes files, nothing on disk can show that its paths start from another folder.
+func TestDiff_OnlyDeletions(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t, map[string]string{
+		"app/go.mod":         "module " + tempPkg + "\n\ngo 1.26\n",
+		"app/gone/gone.go":   "package gone\n",
+		"app/p/p.go":         "package p\n",
+		"app/p/init.go":      "package p\n\nfunc init() {}\n",
+		"app/p/p_test.go":    "package p" + emptyTest,
+		"app/q/q_test.go":    "package q" + emptyTest,
+		"docs/one.txt":       "x",
+		"docs/two.txt":       "x",
+		"app/main_helper.go": "package main\n",
+	})
+	const note = "everything selected: the diff only deletes files, and nothing shows that its paths are right. They are relative to -relativepath"
+	everything := []string{tempPkg + "/p.*", tempPkg + "/q.*"}
+	for _, c := range []struct {
+		what, deleted, base string
+		tests, notes        []string
+	}{
+		{"right folder", "app/p/init.go", "", everything[:1], []string{}},
+		{"too far down", "app/p/init.go", "app", everything, []string{note}},
+		{"too far up", "app/main_helper.go", "..", everything, []string{note}},
+		{"a whole folder", "app/gone/gone.go", "", everything, []string{note}}, // It looks the same as the wrong folder.
+		{"outside of the module", "docs/one.txt", "", []string{}, []string{}},
+	} {
+		r.write(map[string]string{c.deleted: "DELETE"})
+		folder := filepath.Dir(c.deleted)
+		os.Remove(filepath.Join(r.dir, folder)) // git doesn't keep an empty folder either.
+		fa := NewFileAnalyzer(tempPkg, nil, WithModuleDir(filepath.Join(r.dir, "app")), WithDiff(r.diff(), filepath.Join(r.dir, c.base)))
+		if err := fa.Load(); err != nil {
+			t.Fatal(err)
+		}
+		assertEqual(t, "tests, "+c.what, determined(fa), c.tests)
+		assertEqual(t, "notes, "+c.what, append([]string{}, fa.Notes()...), c.notes)
+		r.git("checkout", "-q", ".")
+	}
+}
+
 func TestDiff(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t, map[string]string{

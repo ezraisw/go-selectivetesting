@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -176,10 +177,12 @@ func TestChangesSince(t *testing.T) {
 		"app/data.txt: -",
 		"app/deleted.go: old deleted",
 		"app/link.go: unreadable",
+		"app/mode.go: old mode",
 		"app/mode.sh: -",
 		"app/new line\n.go: -",
 		"app/sp ace/é\".go: old special",
 		"app/staged.go: old staged",
+		"app/uncached.go: old uncached", // Like mode.go, with the same content as before. Comparing them selects nothing.
 		"go.mod: old go.mod",
 		"go.sum: old go.sum",
 		"lib/lib.go: old lib",
@@ -193,6 +196,7 @@ func TestChangesSince(t *testing.T) {
 
 	r.git("add", "-A")
 	r.git("commit", "-q", "-m", "everything")
+	want = slices.DeleteFunc(want, func(line string) bool { return line == "app/uncached.go: old uncached" })
 	assertEqual(t, "after committing", r.changesSince("", "main"), want)
 	assertEqual(t, "since the last commit", r.changesSince("", "HEAD"), []string{})
 }
@@ -242,14 +246,33 @@ func TestChangesSince_Submodule(t *testing.T) {
 		},
 		"a changed file":   func(sub repo) { sub.write(map[string]string{"sub.go": "new"}) },
 		"an untracked one": func(sub repo) { sub.write(map[string]string{"new.go": "new"}) },
+		"an untracked one that a setting hides": func(sub repo) {
+			sub.git("config", "status.showUntrackedFiles", "no")
+			sub.write(map[string]string{"new.go": "new"})
+		},
+		"a file that git doesn't check": func(sub repo) {
+			sub.git("update-index", "--assume-unchanged", "sub.go")
+			sub.write(map[string]string{"sub.go": "new"})
+		},
+		"a file in its own submodule, which a setting hides": func(sub repo) {
+			sub.git("config", "submodule.inner.ignore", "all")
+			repo{t, filepath.Join(sub.dir, "inner")}.write(map[string]string{"inner.go": "new"})
+		},
 	} {
-		other := newRepo(t, map[string]string{"sub.go": "old"})
-		r := newRepo(t, map[string]string{"a.go": "a"})
-		r.git("submodule", "-q", "add", other.dir, "libs/sub")
-		r.commit("submodule")
-		assertEqual(t, "without a change", r.changesSince("", "HEAD"), []string{})
-		change(repo{t, filepath.Join(r.dir, "libs", "sub")})
-		assertEqual(t, what, r.changesSince("", "HEAD"), []string{"libs/sub: unreadable"})
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			inner := newRepo(t, map[string]string{"inner.go": "old"})
+			other := newRepo(t, map[string]string{"sub.go": "old"})
+			other.git("submodule", "-q", "add", inner.dir, "inner")
+			other.commit("submodule")
+			r := newRepo(t, map[string]string{"a.go": "a"})
+			r.git("submodule", "-q", "add", other.dir, "libs/sub")
+			r.git("submodule", "-q", "update", "--init", "--recursive")
+			r.commit("submodule")
+			assertEqual(t, "without a change", r.changesSince("", "HEAD"), []string{})
+			change(repo{t, filepath.Join(r.dir, "libs", "sub")})
+			assertEqual(t, "changes", r.changesSince("", "HEAD"), []string{"libs/sub: unreadable"})
+		})
 	}
 }
 
@@ -309,6 +332,62 @@ func TestChangesSince_Environment(t *testing.T) {
 			t.Errorf("error %q, want one that says that git is missing", err)
 		}
 	})
+
+	sub := newRepo(t, map[string]string{"s.go": "s"})
+	r = newRepo(t, map[string]string{"app/go.mod": "module " + tempPkg + "\n\ngo 1.26\n", "app/p.go": "package p\n", "app/p_test.go": "package p" + emptyTest})
+	r.git("submodule", "-q", "add", sub.dir, "sub")
+	r.commit("submodule")
+	tree := repo{t, filepath.Join(filepath.Dir(r.dir), "tree")}
+	r.git("worktree", "add", "-q", tree.dir)
+	t.Run("options for paths", func(t *testing.T) {
+		t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+		tests, notes := repo{t, r.dir}.since("app")
+		assertEqual(t, "without a change", append(tests, notes...), []string{unchangedNote("HEAD")})
+	})
+	// git sets these for the hooks of a linked working tree.
+	gitDir := tree.git("rev-parse", "--absolute-git-dir")
+	t.Run("in a hook", func(t *testing.T) {
+		t.Setenv("GIT_DIR", gitDir)
+		t.Setenv("GIT_INDEX_FILE", filepath.Join(gitDir, "index"))
+		t.Chdir(tree.dir)
+		tests, notes := repo{t, tree.dir}.since("app")
+		assertEqual(t, "without a change", append(tests, notes...), []string{unchangedNote("HEAD")})
+	})
+	t.Run("in a hook with a submodule", func(t *testing.T) {
+		t.Setenv("GIT_DIR", filepath.Join(r.dir, ".git"))
+		t.Setenv("GIT_INDEX_FILE", filepath.Join(r.dir, ".git", "index"))
+		t.Chdir(r.dir)
+		assertEqual(t, "without a change", r.changesSince("app", "HEAD"), []string{})
+	})
+	// Some keep the repository of their settings away from the files.
+	t.Run("repository in another folder", func(t *testing.T) {
+		elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+		plain := newRepo(t, map[string]string{"app/a.go": "old"})
+		if err := os.Rename(filepath.Join(plain.dir, ".git"), elsewhere); err != nil {
+			t.Fatal(err)
+		}
+		plain.write(map[string]string{"app/a.go": "new"})
+		t.Chdir(filepath.Join(plain.dir, "app"))
+		t.Setenv("GIT_DIR", elsewhere)
+		t.Setenv("GIT_WORK_TREE", "..") // From the current folder, whatever -moduledir is.
+		assertEqual(t, "changes", plain.changesSince("app", "HEAD"), []string{"app/a.go: old"})
+		t.Chdir(plain.dir)
+		os.Unsetenv("GIT_WORK_TREE") // Setenv restores it.
+		assertEqual(t, "changes without GIT_WORK_TREE", plain.changesSince("app", "HEAD"), []string{"app/a.go: old"})
+	})
+}
+
+func unchangedNote(ref string) string {
+	return fmt.Sprintf("nothing changed since the last commit that %q and HEAD have in common", ref)
+}
+
+func hiddenNote(files string) string {
+	return "git doesn't show changes of files that the build or a test uses, so they count as changed on every run: " + files +
+		`. If they can't change without another file, add them to "ignore".`
+}
+
+func exemptNote(files string) string {
+	return `git doesn't show changes of files that the build or a test uses, and "ignore" says that they don't matter: ` + files
 }
 
 // since loads a module of the repository, and returns the tests that are selected and the notes.
@@ -342,7 +421,11 @@ func TestSince(t *testing.T) {
 		"app/p/p_test.go": "package p\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) { One() }\n\nfunc TestTwo(t *testing.T) { Two() }\n",
 	})
 	tests, notes := r.since("app")
-	assertEqual(t, "without a change", append(tests, notes...), []string{})
+	assertEqual(t, "without a change", append(tests, notes...), []string{unchangedNote("HEAD")})
+	// The pattern "all" has the standard library in it. It isn't in the repository, but it can't change either. All of it
+	// takes long to load.
+	tests, notes = r.since("app", WithPatterns("./...", "errors"))
+	assertEqual(t, "without a change, with the standard library", append(tests, notes...), []string{unchangedNote("HEAD")})
 
 	r.write(map[string]string{"app/p/p.go": "package p\n\nfunc One() int { return 1 }\n\nfunc Two() int { return 3 }\n"})
 	tests, _ = r.since("app")
@@ -399,8 +482,6 @@ func TestSince_NotComparable(t *testing.T) {
 	})
 
 	outRel := relativeTo(filepath.Join(r.dir, "app"), outside.dir)
-	ignoredNote := `git doesn't show changes of files that the build uses, so they count as changed on every run: %s. ` +
-		`If they can't change without another file, add them to "ignore".`
 	outsideNote := outRel + ` is outside of the git repository, so it counts as changed on every run. If it can't change, add "` + outRel + `/..." to "ignore".`
 	gen := []string{tempPkg + "/gen.*", tempPkg + "/usesgen.*"}
 	for _, c := range []struct {
@@ -411,19 +492,111 @@ func TestSince_NotComparable(t *testing.T) {
 	}{
 		{"without the setting", nil,
 			slices.Concat([]string{tempPkg + "/embeds.TestData"}, gen[:1], []string{tempPkg + "/insub.*", tempPkg + "/out.*"}, gen[1:]),
-			[]string{outsideNote, fmt.Sprintf(ignoredNote, "embeds/data.bin and 2 more")}},
+			[]string{outsideNote, hiddenNote("embeds/data.bin and 2 more")}},
 		{"ignoring code", []string{"gen/gen.go", "sub/..."},
 			[]string{tempPkg + "/embeds.TestData", tempPkg + "/out.*"},
-			[]string{outsideNote, fmt.Sprintf(ignoredNote, "embeds/data.bin")}},
+			[]string{outsideNote, exemptNote("gen/gen.go and 1 more"), hiddenNote("embeds/data.bin")}},
 		{"ignoring the other module", []string{"*.bin", outRel + "/..."},
 			slices.Concat(gen[:1], []string{tempPkg + "/insub.*"}, gen[1:]),
-			[]string{fmt.Sprintf(ignoredNote, "gen/gen.go and 1 more")}},
-		{"ignoring everything", []string{"*.bin", "gen*.go", outRel + "/..."}, []string{}, nil},
+			[]string{exemptNote("embeds/data.bin"), hiddenNote("gen/gen.go and 1 more")}},
+		{"ignoring everything", []string{"*.bin", "gen*.go", outRel + "/..."}, []string{},
+			[]string{exemptNote("embeds/data.bin and 2 more")}},
 	} {
 		tests, notes := r.since("app", WithIgnore(c.ignore...))
 		assertEqual(t, "tests "+c.what, tests, c.tests)
-		assertEqual(t, "notes "+c.what, append([]string{}, notes...), append([]string{}, c.notes...))
+		assertEqual(t, "notes "+c.what, notes, append(c.notes, unchangedNote("HEAD")))
 	}
+}
+
+// git ignores files that tests read, too.
+func TestSince_IgnoredData(t *testing.T) {
+	t.Parallel()
+	other := newRepo(t, map[string]string{"x.txt": "x"})
+	r := newRepo(t, map[string]string{
+		".gitignore":                "golden.txt\nout/\n*.sql\n.DS_Store\nclone/\n",
+		"app/go.mod":                "module " + tempPkg + "\n\ngo 1.26\n",
+		"app/data/d_test.go":        "package data" + emptyTest,
+		"app/data/testdata/in.txt":  "tracked",
+		"app/plain/p.go":            "package plain\n",
+		"app/plain/p_test.go":       "package plain" + emptyTest,
+		"app/usage/u.go":            "package usage\n\nfunc Query() {}\n",
+		"app/usage/u_test.go":       "package usage\n\nimport \"testing\"\n\nfunc TestQuery(t *testing.T) { Query() }\n\nfunc TestOther(t *testing.T) {}\n",
+		"app/unused/testdata/x.txt": "x",
+	})
+	usage := WithMiscUsages(MiscUsage{Regexp: regexp.MustCompile(`/sql/.+\.sql$`), UsedBy: []MiscUser{{PkgPath: tempPkg + "/usage", ObjNames: []string{"Query"}}}})
+	tests, notes := r.since("app", usage)
+	assertEqual(t, "without ignored files", append(tests, notes...), []string{unchangedNote("HEAD")})
+
+	r.write(map[string]string{
+		"app/data/testdata/golden.txt": "x", "app/data/testdata/deep/golden.txt": "x", "app/plain/testdata/out/result.txt": "x",
+		"app/plain/golden.txt": "x", "app/sql/q.sql": "x", "app/.DS_Store": "x",
+	})
+	data, plain, query := tempPkg+"/data.*", tempPkg+"/plain.*", tempPkg+"/usage.TestQuery"
+	tests, notes = r.since("app", usage)
+	assertEqual(t, "tests", tests, []string{data, plain, query})
+	assertEqual(t, "notes", notes, []string{hiddenNote("data/testdata/deep/golden.txt and 3 more"), unchangedNote("HEAD")})
+
+	tests, notes = r.since("app", usage, WithIgnore("golden.txt", "sql/..."))
+	assertEqual(t, "tests with ignore", tests, []string{plain})
+	assertEqual(t, "notes with ignore", notes, []string{
+		exemptNote("data/testdata/deep/golden.txt and 2 more"), hiddenNote("plain/testdata/out/result.txt"), unchangedNote("HEAD"),
+	})
+
+	// A clone in the test data has a repository of its own.
+	r.git("clone", "-q", other.dir, "app/data/testdata/clone")
+	tests, _ = r.since("app", usage, WithIgnore("golden.txt", "sql/...", "result.txt"))
+	assertEqual(t, "tests with a clone", tests, []string{data})
+}
+
+// The index can have a submodule in a folder that has no repository of its own. git shows no change in there.
+func TestSince_SubmoduleWithoutRepository(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t, map[string]string{
+		"app/go.mod": "module " + tempPkg + "\n\ngo 1.26\n",
+		"app/a/a.go": "package a\n\nimport _ \"example.com/m/extra/e\"\n", "app/a/a_test.go": "package a" + emptyTest,
+		"app/b/b.go": "package b\n", "app/b/b_test.go": "package b" + emptyTest,
+	})
+	r.git("update-index", "--add", "--cacheinfo", "160000,"+r.git("rev-parse", "HEAD")+",app/extra")
+	r.git("commit", "-q", "-m", "submodule")
+	r.write(map[string]string{"app/extra/e/e.go": "package e\n", "app/extra/t/testdata/x.txt": "x", "app/extra/t/t_test.go": "package t" + emptyTest})
+	tests, notes := r.since("app")
+	assertEqual(t, "tests", tests, []string{tempPkg + "/a.*", tempPkg + "/extra/t.*"})
+	assertEqual(t, "notes", notes, []string{hiddenNote("extra/e/e.go and 2 more"), unchangedNote("HEAD")})
+}
+
+// The advice for unknown files doesn't help with a folder that has packages.
+func TestSince_ChangedSubmodule(t *testing.T) {
+	t.Parallel()
+	sub := newRepo(t, map[string]string{"s/s.go": "package s\n"})
+	r := newRepo(t, map[string]string{"go.mod": "module " + tempPkg + "\n\ngo 1.26\n", "p/p.go": "package p\n", "p/p_test.go": "package p" + emptyTest})
+	r.git("submodule", "-q", "add", sub.dir, "libs/sub")
+	r.commit("submodule")
+	r.write(map[string]string{"libs/sub/s/new.go": "package s\n"})
+	tests, notes := r.since("")
+	assertEqual(t, "tests", tests, []string{tempPkg + "/p.*"})
+	assertEqual(t, "notes", notes, []string{"everything selected: libs/sub changed, a folder with packages. git lists a submodule this way"})
+}
+
+// The patterns of miscUsages contain the path as the user sees it, and git the one without symlinks.
+func TestSince_ThroughSymlink(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t, map[string]string{
+		"app/go.mod":         "module " + tempPkg + "\n\ngo 1.26\n",
+		"app/p/p_test.go":    "package p" + emptyTest,
+		"app/q/q_test.go":    "package q" + emptyTest,
+		"app/p/testdata/x.x": "old",
+	})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.dir, link); err != nil {
+		t.Skip(err)
+	}
+	r.write(map[string]string{"app/p/testdata/x.x": "new"})
+	usage := WithMiscUsages(MiscUsage{
+		Regexp: regexp.MustCompile("^" + regexp.QuoteMeta(filepath.Join(link, "app")) + "/p/testdata/"),
+		UsedBy: []MiscUser{{PkgPath: tempPkg + "/q", All: true}},
+	})
+	tests, _ := repo{t, link}.since("app", usage)
+	assertEqual(t, "tests", tests, []string{tempPkg + "/p.*", tempPkg + "/q.*"})
 }
 
 // A go.work is personal in most projects. It would select everything on every run.
@@ -438,7 +611,7 @@ func TestSince_Workspace(t *testing.T) {
 	ignored.write(map[string]string{"go.work": "go 1.26\n\nuse ./app\n"})
 	tests, notes := ignored.since("app")
 	assertEqual(t, "tests", tests, []string{})
-	assertEqual(t, "notes", notes, []string{"git doesn't show changes of ../go.work. If it changed, run all tests."})
+	assertEqual(t, "notes", notes, []string{"git doesn't show changes of ../go.work. If it changed, run all tests.", unchangedNote("HEAD")})
 
 	tracked := newRepo(t, files)
 	tracked.write(map[string]string{"go.work": "go 1.26\n\nuse ./app\n"})
@@ -446,5 +619,5 @@ func TestSince_Workspace(t *testing.T) {
 	assertEqual(t, "tests with a new go.work", tests, []string{tempPkg + "/p.*"})
 	tracked.commit("workspace")
 	tests, notes = tracked.since("app")
-	assertEqual(t, "with a tracked go.work", append(tests, notes...), []string{})
+	assertEqual(t, "with a tracked go.work", append(tests, notes...), []string{unchangedNote("HEAD")})
 }

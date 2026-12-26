@@ -19,7 +19,7 @@ Exceptions:
 - Assembly that calls a Go function of another package.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
 - Mistakes that only the compiler reports, but not Go's type checker, such as `go:embed` for a variable of the wrong type. Run `go build ./...` separately.
-- With `-since`: files that git ignores and that were deleted, because nothing shows that they existed. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
+- With `-since`: files that git ignores and that were deleted, because nothing shows that they existed, and changes made by hand in a `vendor/` folder that git ignores. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
 - With `-diff`: whatever the diff doesn't show, such as untracked files, generated files that git ignores, or what options like `-w` hide.
 - With a list of files: what a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 

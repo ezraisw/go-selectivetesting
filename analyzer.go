@@ -41,14 +41,15 @@ type FileAnalyzer struct {
 	miscUsages []MiscUsage
 	ignore     []string
 	testAll    bool
-	since      string
+	since      *string // nil without WithSince.
 	diff       *diffSource
 
-	buildContext func() (*build.Context, error) // See askBuildContext, which it asks once.
+	buildContext func() (*build.Context, error)  // See askBuildContext, which it asks once.
+	moduleFolder func() (given, resolved string) // The folder of WithModuleDir, with and without symlinks.
 
 	// Set by Load.
 	changed   []changedFile
-	always    impact // What counts as changed on every run, see addNotComparable.
+	always    impact // What Load adds to the impact of the changed files, see addNotComparable and checkDeletions.
 	loaded    *loaded
 	graph     *graph
 	index     *fileIndex
@@ -68,6 +69,13 @@ func NewFileAnalyzer(basePkg string, notableFileNames []string, options ...Optio
 		notableFileNames: util.SetFrom(notableFileNames),
 	}
 	fa.buildContext = sync.OnceValues(fa.askBuildContext)
+	fa.moduleFolder = sync.OnceValues(func() (given, resolved string) {
+		given, err := filepath.Abs(fa.moduleDir)
+		if err != nil {
+			given = fa.moduleDir
+		}
+		return given, resolveFolder(given)
+	})
 	fa.setLoaded(&loaded{})
 
 	fa.applyOptions(defaultOptions)
@@ -97,8 +105,11 @@ func (fa *FileAnalyzer) Load() error {
 		return err
 	}
 	fa.setLoaded(l)
-	if repo != nil {
-		return fa.addNotComparable(repo)
+	switch {
+	case repo != nil:
+		fa.addNotComparable(repo)
+	case fa.diff != nil && !fa.testAll:
+		fa.checkDeletions()
 	}
 	return nil
 }
@@ -129,6 +140,7 @@ func (fa *FileAnalyzer) DetermineTests() (map[string]*TestedPackage, int) {
 
 	im := fa.classify(fa.changed)
 	im.dependents = append(im.dependents, fa.always.dependents...)
+	im.everything = append(im.everything, fa.always.everything...)
 	im.notes = append(im.notes, fa.always.notes...)
 	notablePkgs := util.NewSet[string]()
 	for _, d := range im.decls {

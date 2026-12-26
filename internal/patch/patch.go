@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -40,12 +41,13 @@ var (
 
 const devNull = "/dev/null"
 
-// Parse reads a unified diff, as git diff and diff -u write it. Text before the first file and between files is skipped. It
-// is an error if there is text, but no file.
+// Parse reads a unified diff, as git diff and diff -u write it. Text before the first file and between files is skipped,
+// unless it can be about a change that the diff doesn't show. It is an error if there is text, but no file.
 func Parse(diff []byte) ([]File, error) {
 	if bytes.HasPrefix(diff, []byte("\xff\xfe")) {
 		return nil, errors.New("the diff is in UTF-16. PowerShell does that, use git diff --output=<file> instead of >")
 	}
+	diff = bytes.TrimPrefix(diff, []byte("\xef\xbb\xbf")) // The byte order mark of UTF-8.
 	if len(bytes.TrimSpace(diff)) == 0 {
 		return nil, nil
 	}
@@ -57,6 +59,9 @@ func Parse(diff []byte) ([]File, error) {
 		if err := p.parseLine(); err != nil {
 			return nil, err
 		}
+	}
+	if p.ofFolders && !p.fromGit && p.text != nil {
+		return nil, p.text
 	}
 	if len(p.files) == 0 {
 		return nil, errors.New("there is no diff in the input")
@@ -71,6 +76,23 @@ type parser struct {
 	files  []*File
 	inGit  bool // The last file has a "diff --git" line, which already says what its paths are.
 	ranged bool // The last file has its "---" and "+++" lines, so hunks can follow.
+
+	// git describes every change, so any other line is only text. If diff compares folders, such a line names a file that
+	// only one side has, or a binary one, in the language of the user.
+	fromGit, ofFolders bool
+	text               error // About the first of these lines.
+}
+
+// skip handles a line that is no part of a diff.
+func (p *parser) skip(line string) {
+	if strings.TrimSpace(line) == "" {
+		return
+	}
+	onlyOneSide := strings.HasPrefix(line, "Only in ")
+	if p.text == nil || onlyOneSide && !p.ofFolders {
+		p.text = p.errorf("%q doesn't show what changed. Use git diff, or diff with -N and LC_ALL=C", line)
+	}
+	p.ofFolders = p.ofFolders || onlyOneSide
 }
 
 func (p *parser) errorf(format string, args ...any) error {
@@ -83,7 +105,7 @@ func (p *parser) parseLine() error {
 
 	if rest, ok := strings.CutPrefix(line, "diff --git "); ok {
 		name, ok := pathOfHeader(rest)
-		p.files, p.inGit, p.ranged = append(p.files, &File{Old: name, New: name}), true, false
+		p.files, p.inGit, p.ranged, p.fromGit = append(p.files, &File{Old: name, New: name}), true, false, true
 		if !ok && !p.isRename() {
 			return p.errorf("the paths in %q are unclear, use git diff without its own prefixes", line)
 		}
@@ -107,8 +129,17 @@ func (p *parser) parseLine() error {
 		p.inGit, p.ranged = false, false
 		return nil
 	}
-	if p.inGit && !p.ranged {
+	switch {
+	case p.inGit && !p.ranged:
 		p.parseDetail(line)
+	case strings.HasPrefix(line, "diff "):
+		p.ofFolders = true // The command that compared one of the files.
+	default:
+		if path := plainBinary(line); path != "" {
+			p.files, p.ranged = append(p.files, &File{Old: path, New: path, Binary: true}), false
+		} else {
+			p.skip(line)
+		}
 	}
 	return nil
 }
@@ -213,19 +244,58 @@ func (p *parser) parsePaths(line string) error {
 		return nil
 	}
 	p.next++
-	p.files = append(p.files, &File{Old: plainPath(line[len("--- "):]), New: plainPath(next[len("+++ "):])})
+	p.files = append(p.files, plainFile(line[len("--- "):], next[len("+++ "):]))
 	p.inGit, p.ranged = false, true
 	return nil
 }
 
-// plainPath returns the path in a "---" or "+++" line of a diff that is not from git. There can be a date behind it, which is
-// the start of 1970 for a file that doesn't exist.
-func plainPath(text string) string {
+// plainFile returns the file of a "---" and a "+++" line in a diff that is not from git. Both names are for the same file.
+// The new one is where it is now. The old one can be in another folder, or have another ending, such as ".orig".
+func plainFile(oldText, newText string) *File {
+	oldName, isOld := plainName(oldText)
+	newName, isNew := plainName(newText)
+	if (oldName == devNull || strings.HasPrefix(oldName, "a/")) && (newName == devNull || strings.HasPrefix(newName, "b/")) {
+		// Mercurial has the prefixes of git, but not its header.
+		oldName, newName = strings.TrimPrefix(oldName, "a/"), strings.TrimPrefix(newName, "b/")
+	}
+	path := newName
+	if path == devNull {
+		path = oldName
+	}
+	var f File
+	if isOld {
+		f.Old = path
+	}
+	if isNew {
+		f.New = path
+	}
+	return &f
+}
+
+// plainName returns the name in a "---" or "+++" line, and whether the file exists on that side. There can be a date behind
+// it, which is the start of 1970 if it doesn't.
+func plainName(text string) (string, bool) {
 	name, date, _ := strings.Cut(text, "\t")
-	if name == devNull || strings.HasPrefix(date, "1970-01-01 ") || strings.HasPrefix(date, "1969-12-31 ") {
+	missing := name == devNull || strings.HasPrefix(date, "1970-01-01 ") || strings.HasPrefix(date, "1969-12-31 ")
+	return unquote(name), !missing
+}
+
+// plainBinary returns the path of the new file in a line such as "Binary files old/pic.png and new/pic.png differ", or "".
+func plainBinary(line string) string {
+	names, ok1 := strings.CutPrefix(line, "Binary files ")
+	names, ok2 := strings.CutSuffix(names, " differ")
+	if !ok1 || !ok2 {
 		return ""
 	}
-	return unquote(name)
+	parts := strings.Split(names, " and ")
+	for i := 1; i < len(parts); i++ {
+		// The names can contain " and " too.
+		oldName, newName := strings.Join(parts[:i], " and "), strings.Join(parts[i:], " and ")
+		if path.Base(oldName) == path.Base(newName) {
+			return newName
+		}
+	}
+	return ""
 }
 
 func (p *parser) parseHunk(header string) error {

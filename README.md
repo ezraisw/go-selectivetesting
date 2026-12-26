@@ -19,7 +19,7 @@ This holds when `-depth` is not limited, for the operating system, architecture 
 - Assembly that calls a Go function of another package.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
 - Mistakes that only the compiler reports, but not Go's type checker, such as `go:embed` for a variable of the wrong type. Run `go build ./...` separately.
-- With `-since`: files that git ignores and that were deleted, because nothing shows that they existed. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
+- With `-since`: files that git ignores and that were deleted, because nothing shows that they existed, and changes made by hand in a `vendor/` folder that git ignores. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
 - With `-diff`: whatever the diff doesn't show, such as untracked files, generated files that git ignores, or what options like `-w` hide.
 - With a list of files: what a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
@@ -165,16 +165,18 @@ Knowing the old version is more accurate: if one function of a file changed, onl
 
 `GITHUB_BASE_REF` is only set for pull requests. After merging, run all tests.
 
-Some files are used by the build, but git doesn't show whether they changed. They count as changed on every run, with a note on stderr:
+Some files are used by the build or a test, but git doesn't show whether they changed. They count as changed on every run, with a note on stderr:
 
-- Files that git ignores and that are compiled or embedded, such as generated code or a built frontend.
+- Files that git ignores, if they are compiled or embedded, such as generated code or a built frontend, if they are below a `testdata/` folder, or if `miscUsages` names them.
 - Symlinks to files outside of the repository, and local modules outside of it.
 
-If such a file can only change together with one that git knows, add it to `-ignore`. With `-ignore=*.pb.go`, for example, generated code doesn't count any more, but a change of its `.proto` file still selects all tests, or those that `miscUsages` says.
+If such a file can only change together with one that git knows, add it to `-ignore`. With `-ignore=*.pb.go`, for example, generated code doesn't count any more, but a change of its `.proto` file still selects all tests, or those that `miscUsages` says. A note shows which files are left out this way, because a pattern such as `*.json` can match more than you meant.
 
 #### With a diff
 
-`-diff` takes the output of `git diff`, `diff -u` and similar tools. The files on disk have to be the new version, because undoing the diff gives the old one. If they don't match, the command fails.
+`-diff` takes the output of `git diff`. The files on disk have to be the new version, because undoing the diff gives the old one. If they don't match, the command fails. If a diff only deletes files, there may be nothing to compare it with. Then all tests are selected, with a note.
+
+Unified diffs of other tools work too, if the new names in them are relative to `-relativepath`, for example from `LC_ALL=C diff -ruN ../old .` in the folder of the project. Without `-N`, `diff` leaves out the content of new and deleted files, which is an error.
 
 ```
 $ git diff --merge-base origin/main > /tmp/change.diff

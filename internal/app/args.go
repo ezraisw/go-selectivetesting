@@ -52,6 +52,16 @@ func parseArgs() (cfg config, notablePaths []string, err error) {
 
 	cfg = cfgMerge(cfgFromFile, cfgFromFlag)
 
+	flag.Visit(func(f *flag.Flag) {
+		// Without this, a script whose variable isn't set would select nothing.
+		if (f.Name == "since" || f.Name == "diff") && f.Value.String() == "" && !cfg.TestAll {
+			err = fmt.Errorf("-%s is empty. If its value comes from a variable, that isn't set", f.Name)
+		}
+	})
+	if err != nil {
+		return config{}, nil, err
+	}
+
 	notablePaths = make([]string, 0)
 	for i := 0; i < flag.NArg(); i++ {
 		notablePaths = append(notablePaths, flag.Arg(i))

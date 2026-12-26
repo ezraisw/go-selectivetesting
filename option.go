@@ -39,7 +39,7 @@ func WithMiscUsages(miscUsages ...MiscUsage) Option {
 // tell.
 func WithSince(ref string) Option {
 	return func(fa *FileAnalyzer) {
-		fa.since = ref
+		fa.since = &ref
 	}
 }
 

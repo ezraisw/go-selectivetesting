@@ -388,6 +388,9 @@ func TestCLI_SourceErrors(t *testing.T) {
 		{"other version", strings.ReplaceAll(diff, "2 - 1", "3 - 1"), "the diff doesn't match chain/leaf.go: line ", []string{"-diff=-"}},
 		{"other folder", diff, "chain/leaf.go doesn't exist. The paths of a diff are relative to -relativepath", []string{"-diff=-", "-relativepath=chain"}},
 		{"missing diff", "", "missing.diff", []string{"-diff=missing.diff"}},
+		// This is what a script passes if its variable isn't set.
+		{"empty since", "", "-since is empty", []string{"-since="}},
+		{"empty diff name", "", "-diff is empty", []string{"-diff", "", "-cfgpath=" + since}},
 		{"since and file", "", "use only one of -since, -diff and a list of files, not -since=main and chain/leaf.go", []string{"-cfgpath=" + since, "chain/leaf.go", "chain/mid.go"}},
 		{"since and diff", "", "not -since=main and -diff=-", []string{"-cfgpath=" + since, "-diff=-"}},
 		{"all", "", "not -since=main, -diff=- and chain/leaf.go", []string{"-cfgpath=" + since, "-diff=-", "chain/leaf.go"}},

@@ -58,11 +58,17 @@ func relativeTo(folder, file string) string {
 }
 
 // addMiscUsages adds what the configuration says about a file. The patterns can contain the path as the user sees it, so
-// both are matched.
+// that is matched too.
 func (fa *FileAnalyzer) addMiscUsages(im *impact, abs, file string) bool {
+	if len(fa.miscUsages) == 0 {
+		return false
+	}
+	// git gives the path without symlinks, but the user can have opened the module through one.
+	given, resolved := fa.moduleFolder()
+	paths := []string{abs, file, filepath.Join(given, filepath.FromSlash(relativeTo(resolved, file)))}
 	known := false
 	for _, miscUsage := range fa.miscUsages {
-		if !miscUsage.Regexp.MatchString(abs) && !miscUsage.Regexp.MatchString(file) {
+		if !slices.ContainsFunc(paths, miscUsage.Regexp.MatchString) {
 			continue
 		}
 		known = true
@@ -305,14 +311,9 @@ func (fa *FileAnalyzer) addModuleFile(im *impact, file string, changed changedFi
 
 // addUnknownFile adds everything that a file can affect that no rule knows, unless it can't matter.
 func (fa *FileAnalyzer) addUnknownFile(im *impact, file string) {
-	everything := func() {
-		im.everything = append(im.everything, fa.relativePath(file)+` changed. If it can't affect tests, add it to "ignore". `+
-			`If it affects some, use "miscUsages".`)
-	}
-
 	// git lists a changed submodule as a folder, which can contain packages or a whole module.
 	if fa.index.holdsPackages(file) {
-		everything()
+		im.everything = append(im.everything, fa.relativePath(file)+" changed, a folder with packages. git lists a submodule this way")
 		return
 	}
 	m := fa.index.moduleOf(file)
@@ -333,7 +334,8 @@ func (fa *FileAnalyzer) addUnknownFile(im *impact, file string) {
 	}
 
 	if m.dir == fa.index.dir {
-		everything()
+		im.everything = append(im.everything, fa.relativePath(file)+` changed. If it can't affect tests, add it to "ignore". `+
+			`If it affects some, use "miscUsages".`)
 		return
 	}
 	// Another module can only affect the tests that depend on it.
