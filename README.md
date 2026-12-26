@@ -19,11 +19,11 @@ This holds when `-depth` is not limited, for the operating system, architecture 
 - Assembly that calls a Go function of another package.
 - Mistakes that only `go vet` reports. `go test` runs some of its checks first and then fails the whole package, even for code no test uses. Run `go vet ./...` separately.
 - Mistakes that only the compiler reports, but not Go's type checker, such as `go:embed` for a variable of the wrong type. Run `go build ./...` separately.
-- With `-since`: files that git ignores and that were deleted, because nothing shows that they existed, and changes made by hand in a `vendor/` folder that git ignores. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
-- With `-diff`: whatever the diff doesn't show, such as untracked files, generated files that git ignores, or what options like `-w` hide.
-- With a list of files: what a change removed, because the new code alone doesn't show it: declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
+- With `-since`, files that git ignores and that were deleted, because nothing shows that they existed, and changes made by hand in a `vendor/` folder that git ignores. Also a `go.work` that git ignores or doesn't contain, which only gives a note.
+- With `-diff`, whatever the diff doesn't show, such as untracked files, generated files that git ignores, or what options like `-w` hide.
+- With a list of files, what a change removed, because the new code alone doesn't show it. That means declarations, imports, and calls in the initializer of a package variable. The same goes for named imports that were added.
 
-[EXPECTATIONS.md](testdata/playground/EXPECTATIONS.md) shows this on a small shop: which tests each kind of change selects, and why. The tests of this repository check that it is true.
+[EXPECTATIONS.md](testdata/playground/EXPECTATIONS.md) shows on a small shop which tests each kind of change selects, and why. The tests of this repository check that it is true.
 
 ## CLI
 
@@ -150,7 +150,7 @@ There are three ways. Use only one of them, also counting what is in the configu
 | `-diff=change.diff` | If git can't find the change by itself, or isn't there | The same, but only for the files in the diff |
 | `a.go b.sql` | If another tool lists the changed files | Only the new version |
 
-Knowing the old version is more accurate: if one function of a file changed, only the tests that use this function are selected, not those of the whole file. It also finds tests that are affected by something that was removed.
+Knowing the old version is more accurate. If one function of a file changed, only the tests that use this function are selected, not those of the whole file. It also finds tests that are affected by something that was removed.
 
 #### With git
 
@@ -183,7 +183,7 @@ $ git diff --merge-base origin/main > /tmp/change.diff
 $ selectivetesting -diff=/tmp/change.diff
 ```
 
-`-diff=-` reads from stdin. In scripts, a file is safer: if the command before a pipe fails, that can go unnoticed, and an empty diff selects nothing, with only a note on stderr.
+`-diff=-` reads from stdin. In scripts, a file is safer, because it can go unnoticed if the command before a pipe fails. The diff is empty then, which selects nothing and only gives a note on stderr.
 
 `git diff` leaves out files that git doesn't track yet. Run `git add -N .` before it to include them.
 
@@ -195,10 +195,10 @@ This is what each changed file selects. If you pass a list, it needs every chang
 |---|---|
 | Matches `miscUsages` | What the configuration says |
 | Go file, also of a module in a workspace or a local `replace` | Those that use its declarations, directly or not |
-| Deleted Go file, or one excluded by build constraints | As if everything left in its package changed. For a `_test.go` file: all of its package |
+| Deleted Go file, or one excluded by build constraints | As if everything left in its package changed, or all of its package for a `_test.go` file |
 | Embedded with `go:embed` | Those that use the variable |
-| Assembly or C file, Go file that uses cgo, or any file of a vendored package | All that depend on its package. For a C header: also all that depend on any package that uses cgo |
-| Below a `testdata/` folder | All of the package next to it. If that has no tests: all that depend on it. If there is no package: all below that folder |
+| Assembly or C file, Go file that uses cgo, or any file of a vendored package | All that depend on its package, and for a C header also all that depend on any package that uses cgo |
+| Below a `testdata/` folder | All of the package next to it, or all that depend on it if it has no tests. Without such a package, all below that folder |
 | `go.mod`, `go.sum`, `go.work`, `vendor/modules.txt`, and the `go.mod` of a local module | All |
 | Folder with packages or a module in it, which is how git lists a changed submodule | All, with a note on stderr |
 | None of these, in another local module | All that depend on that module |
@@ -206,8 +206,8 @@ This is what each changed file selects. If you pass a list, it needs every chang
 
 With `-since` or `-diff`, two of these rules are more accurate:
 
-- **Go files:** only declarations that were added, changed or removed count. Formatting, comments, and moving code to another file don't. Changed imports count if they add or remove startup code. For a file that uses cgo, this only applies while its C code is the same.
-- **`go.mod` and `go.sum`:** another version of a dependency selects the tests that depend on it. All other changes, such as the Go version or a `replace`, still select all. So does any change to `go.mod` while a `go.work` is used, or if it is for a Go version before 1.17.
+- For **Go files**, only declarations that were added, changed or removed count. Formatting, comments, and moving code to another file don't. Changed imports count if they add or remove startup code. For a file that uses cgo, this only applies while its C code is the same.
+- For **`go.mod` and `go.sum`**, another version of a dependency selects the tests that depend on it. All other changes, such as the Go version or a `replace`, still select all. So does any change to `go.mod` while a `go.work` is used, or if it is for a Go version before 1.17.
 
 If no rule knows a file, it is left out only if it can't matter:
 
@@ -223,7 +223,7 @@ The packages must compile. Otherwise the command fails, since tests could be mis
 
 ### Methods and Interfaces
 
-A method can be called without its name appearing anywhere, through an interface or reflection. So when a method changes, everything that uses its type is reached: whoever calls the method needs a value of that type. This also covers interfaces such as `http.Handler` and test suites.
+A method can be called without its name appearing anywhere, through an interface or reflection. So when a method changes, everything that uses its type is reached, because whoever calls the method needs a value of that type. This also covers interfaces such as `http.Handler` and test suites.
 
 Tests that only use a mock are not selected when the real implementation changes.
 

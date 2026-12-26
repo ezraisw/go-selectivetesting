@@ -1,4 +1,4 @@
-A known exception: mistakes that only the compiler reports. The type checker accepts this code.
+Mistakes that only the compiler reports are a known exception. The type checker accepts this code.
 -- go.mod --
 module example.com/m
 

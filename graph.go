@@ -15,8 +15,8 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// declID identifies a declaration by its place in the source. Its name would not be enough: a package can have several
-// init functions, for example.
+// declID identifies a declaration by its place in the source. Its name would not be enough, because a package can
+// have several init functions, for example.
 type declID struct {
 	file         string // Absolute path.
 	line, column int
@@ -90,8 +90,8 @@ func newGraph(l *loaded) *graph {
 	}
 
 	ifaceMethods := make(map[string]util.Set[string]) // The names of all interface methods, by tested package.
-	// By import path, not by package: go test can build a package again for the tests of another one. That variant is not
-	// in the graph itself, but its declarations are the same, because it shares the files.
+	// By import path and not by package, because go test can build a package again for the tests of another one. That
+	// variant is not in the graph itself, but its declarations are the same, because it shares the files.
 	inGraph := make(map[string]bool)
 	for _, pkg := range l.graph {
 		g.fset = pkg.Fset
@@ -225,7 +225,8 @@ func (g *graph) addFunc(pkg *packages.Package, fn *ast.FuncDecl, examples map[st
 	added.test = isTestName(name, "Test") && takes(fn, "T") || isTestName(name, "Fuzz") && takes(fn, "F") || examples[name]
 }
 
-// isTestName reports whether go test takes a function for a test with the given prefix: TestA and Test1, not Testdata.
+// isTestName reports whether go test takes a function for a test with the given prefix, such as TestA and Test1, but not
+// Testdata.
 func isTestName(name, prefix string) bool {
 	rest, ok := strings.CutPrefix(name, prefix)
 	if !ok {

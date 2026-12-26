@@ -16,7 +16,7 @@ import (
 )
 
 // knownByList are the edits in testdata/cases with tests that fail, but that a list of files doesn't select. The README
-// has them as exceptions: the new code doesn't show what is gone.
+// has them as exceptions, because the new code doesn't show what is gone.
 var knownByList = []string{"startup-code/deletedinit", "startup-code/stopsrunning"}
 
 // knownByComparing are the edits with tests that fail, but that aren't selected even if both versions are compared.

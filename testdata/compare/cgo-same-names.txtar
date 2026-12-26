@@ -1,5 +1,5 @@
-Two files define the same C function differently. cgo makes only one of them available to the whole package: the one of the
-first file that uses it. So a declaration can change what unchanged ones in other files call.
+Two files define the same C function differently. cgo makes only one of them available to the whole package, which is the
+one of the first file that uses it. So a declaration can change what unchanged ones in other files call.
 -- go.mod --
 module example.com/m
 

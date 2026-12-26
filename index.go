@@ -224,7 +224,7 @@ func (x *fileIndex) findLinks() []link {
 		}
 	}
 	// A link can lead anywhere, also to a large folder outside of the project. What is behind such a link is not worth
-	// searching for long: a file that is not found through it is still covered by all other rules.
+	// searching for long, because a file that is not found through it is still covered by all other rules.
 	left := maxBehindLinks
 	walk := func(folder string, limited bool) {
 		_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {

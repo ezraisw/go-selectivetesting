@@ -64,7 +64,7 @@ func splitPatterns(directive string) []string {
 	return patterns
 }
 
-// addDirectives adds the links that comments make outside of Go's own rules: go:linkname connects any two functions or
+// addDirectives adds the links that comments make outside of Go's own rules. go:linkname connects any two functions or
 // variables, and C code of any package can call what is exported to it.
 func (g *graph) addDirectives(pkg *packages.Package, file *ast.File) {
 	// The loader replaces files that use cgo with generated ones.

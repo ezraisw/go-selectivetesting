@@ -310,7 +310,7 @@ func applyEdit(t *testing.T, dir, name string) []changes.File {
 	return changed
 }
 
-// TestPlayground_Edits checks the second table: each edit with git, and as a diff.
+// TestPlayground_Edits checks each edit of the second table, once with git and once as a diff.
 func TestPlayground_Edits(t *testing.T) {
 	t.Parallel()
 	rows := expectations(t, editTable, allTests(t))
@@ -344,7 +344,7 @@ func TestPlayground_Edits(t *testing.T) {
 	assertEqual(t, "edits in the table", named, editNames(t))
 }
 
-// TestPlayground_Comparison checks that comparing finds a changed function: it has to select the same as following that
+// TestPlayground_Comparison checks that comparing finds a changed function. It has to select the same as following that
 // function alone.
 func TestPlayground_Comparison(t *testing.T) {
 	t.Parallel()
@@ -494,7 +494,7 @@ func readProfile(path string) ([]coveredBlock, error) {
 	return blocks, nil
 }
 
-// TestPlayground_Coverage checks the minimum: a test that runs a changed declaration must be selected.
+// TestPlayground_Coverage checks the minimum. A test that runs a changed declaration must be selected.
 func TestPlayground_Coverage(t *testing.T) {
 	t.Parallel()
 	fa := loadPlayground(t)
@@ -577,7 +577,7 @@ type listedPackage struct {
 	Module            *struct{ Path string }
 }
 
-// TestPlayground_Imports checks the maximum: a test can only be affected if its test binary contains the changed package.
+// TestPlayground_Imports checks the maximum. A test can only be affected if its test binary contains the changed package.
 func TestPlayground_Imports(t *testing.T) {
 	t.Parallel()
 	fa := loadPlayground(t)

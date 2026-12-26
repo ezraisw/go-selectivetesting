@@ -1,5 +1,5 @@
 A header of a package is deleted, so no rule knows it. The symlink to the folder of the module is the only difference
-between the two edits: the second one removes the symlink first.
+between the two edits, because the second one removes the symlink first.
 link: q/testdata/up ../..
 -- go.mod --
 module example.com/m

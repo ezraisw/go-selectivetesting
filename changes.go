@@ -111,7 +111,8 @@ func (fa *FileAnalyzer) addPackageFile(im *impact, file string, origin changes.O
 			continue
 		}
 		if origin != changes.Listed && filepath.Ext(file) == ".go" {
-			// It could be compared, but wasn't: git ignores it, it didn't parse, or this package has it through a symlink.
+			// It could be compared, but wasn't, because git ignores it, it didn't parse, or this package has it through a
+			// symlink.
 			fa.addDependents(im, f.pkg, f.path)
 		}
 		switch {

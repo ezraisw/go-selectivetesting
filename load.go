@@ -169,8 +169,8 @@ func (fa *FileAnalyzer) askBuildContext() (*build.Context, error) {
 	return &ctx, nil
 }
 
-// moduleFolder returns the folder of the module that contains a folder: the closest one with a go.mod. If there is none,
-// it is the folder itself, which can be the root of a workspace, for example.
+// moduleFolder returns the folder of the module that contains a folder. That is the closest one with a go.mod. If there is
+// none, it is the folder itself, which can be the root of a workspace, for example.
 func moduleFolder(folder string) string {
 	abs, err := filepath.Abs(folder)
 	if err != nil {
@@ -216,8 +216,8 @@ func packageErrors(pkgLists ...[]*packages.Package) error {
 		for _, err := range pkg.Errors {
 			add(err)
 		}
-		// Like the go command: if there is any other source file, it could provide the functions without a body. For some
-		// packages of the standard library, the runtime does.
+		// Any other source file could provide the functions without a body. The go command doesn't complain then either. For
+		// some packages of the standard library, the runtime provides them.
 		if !isLocal(pkg) || usesCgo(pkg) || slices.ContainsFunc(pkg.OtherFiles, func(file string) bool { return !isHeader(file) }) {
 			continue
 		}
@@ -292,8 +292,8 @@ func isTestBinary(pkg *packages.Package) bool {
 	return false
 }
 
-// testedPackage returns the import path of the package that go test needs to run the tests in pkg: p for p itself, for p
-// built with its tests, and for the external test package p_test.
+// testedPackage returns the import path of the package that go test needs to run the tests in pkg. That is p for p itself,
+// for p built with its tests, and for the external test package p_test.
 func testedPackage(pkg *packages.Package) string {
 	if isExternalTest(pkg) {
 		return pkg.ForTest
@@ -356,8 +356,8 @@ func (l *loaded) contained(paths []string) map[*packages.Package]bool {
 	return found
 }
 
-// hasStartupCode reports whether a package does something in every program that contains it: it runs Go or C code at the
-// start, or it provides a function under another name. What it imports doesn't count.
+// hasStartupCode reports whether a package does something in every program that contains it, because it runs Go or C code
+// at the start, or provides a function under another name. What it imports doesn't count.
 func (l *loaded) hasStartupCode(pkg *packages.Package) bool {
 	if known, ok := l.startupCode.Load(pkg); ok {
 		return known.(bool)

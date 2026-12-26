@@ -79,7 +79,7 @@ var changeCases = map[string]map[string][]string{
 		"newinit": {"m/q.TestNotExtra", "m/q.TestRegistered"},
 		"newvar":  {"m/q.TestNotExtra", "m/q.TestRegistered"},
 		"method":  {"m/q.TestNotExtra", "m/q.TestRegistered"},
-		// Known exceptions, see "What to Expect" in the README: the new code doesn't show what is gone.
+		// Known exceptions, because the new code doesn't show what is gone. See "What to Expect" in the README.
 		"stopsrunning": {}, "deletedinit": {},
 	},
 	"symlink-chain": {

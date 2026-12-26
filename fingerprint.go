@@ -251,8 +251,8 @@ func (p *printer) print(v reflect.Value) {
 			return
 		}
 		if ident, ok := v.Interface().(*ast.Ident); ok {
-			// The same name can mean another package. It can also be a field, for example, but that doesn't matter: it only
-			// makes a difference if the imports of the file change.
+			// The same name can mean another package. It can also be a field, for example, but that doesn't matter, because
+			// it only makes a difference if the imports of the file change.
 			fmt.Fprintf(p, "%s%q ", ident.Name, p.importPaths[ident.Name])
 			return
 		}

@@ -46,8 +46,8 @@ func (o *oldPackage) couldRunCode(d *sourceDecl) bool {
 	return slices.ContainsFunc(spec.Values, func(value ast.Expr) bool { return !o.isSafe(d.file, value) })
 }
 
-// registering are the packages of the standard library whose startup code changes what others do: it registers hashes,
-// image formats, HTTP handlers or flags, for example. All others only prepare themselves. testing is not among them,
+// registering are the packages of the standard library whose startup code changes what others do, for example because it
+// registers hashes, image formats, HTTP handlers or flags. All others only prepare themselves. testing is not among them,
 // because every test binary contains it.
 var registering = map[string]bool{
 	"crypto/md5": true, "crypto/sha1": true, "crypto/sha256": true, "crypto/sha3": true, "crypto/sha512": true,
@@ -144,7 +144,7 @@ func (o *oldPackage) canHaveChanged(pkg *packages.Package) bool {
 	return o.changed[filepath.Dir(resolveFile(pkg.GoFiles[0]))] || o.otherModules && !isLocal(pkg)
 }
 
-// oldType is a type of the old version: either an expression in a file, or a type that is still the same.
+// oldType is a type of the old version. It is either an expression in a file, or a type that is still the same.
 type oldType struct {
 	file *sourceFile
 	expr ast.Expr
@@ -290,8 +290,8 @@ func (s *sourceFile) importPath(name string, l *loaded) string {
 	return ""
 }
 
-// lookup returns what a name meant in a file of the old version: a declaration in a changed file, or anything else that
-// is still the same. It returns neither if that is unknown.
+// lookup returns what a name meant in a file of the old version. That is a declaration in a changed file, or anything else
+// that is still the same. It returns neither if that is unknown.
 func (o *oldPackage) lookup(file *sourceFile, name string) (*sourceDecl, types.Object) {
 	if file.importPath(name, o.loaded) != "" {
 		return nil, nil

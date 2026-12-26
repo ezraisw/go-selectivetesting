@@ -34,9 +34,9 @@ func WithMiscUsages(miscUsages ...MiscUsage) Option {
 	}
 }
 
-// WithSince selects the tests that are affected by the changes since a commit, branch or tag: everything that differs
-// between the working tree and the commit where the two parted. It replaces the list of files. Load fails if git can't
-// tell.
+// WithSince selects the tests that are affected by the changes since a commit, branch or tag. That is everything that
+// differs between the working tree and the commit where the two parted. It replaces the list of files. Load fails if git
+// can't tell.
 func WithSince(ref string) Option {
 	return func(fa *FileAnalyzer) {
 		fa.since = &ref

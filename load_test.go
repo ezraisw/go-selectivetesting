@@ -219,7 +219,7 @@ func TestLoad_DownloadedModule(t *testing.T) {
 	assertEqual(t, "selected tests", sortedIDs(selected), []string{tempPkg + "/p.TestCall"})
 }
 
-// With only p as pattern, r is loaded just once: the variant that go test builds for the external tests of p.
+// With only p as pattern, r is loaded just once, as the variant that go test builds for the external tests of p.
 func TestLoad_OnlyRebuiltVariant(t *testing.T) {
 	t.Parallel()
 	dir := writeModule(t, map[string]string{
@@ -235,8 +235,8 @@ func TestLoad_OnlyRebuiltVariant(t *testing.T) {
 	}
 }
 
-// The graph has every package that the user can change, whether or not it matches a pattern: those of the module, and
-// those of a local replace.
+// The graph has every package that the user can change, whether or not it matches a pattern. These are the ones of the
+// module and of a local replace.
 func TestLoad_PackagesInGraph(t *testing.T) {
 	t.Parallel()
 	dir := writeModule(t, map[string]string{

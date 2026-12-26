@@ -72,7 +72,7 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changes.File) map[str
 
 		group := func(source *sourceFile) *sourceGroup {
 			inTest := strings.HasSuffix(file, "_test.go")
-			// Like the go command: the name of the package itself can end like this too.
+			// The go command does this too, because the name of the package itself can end like this.
 			external := inTest && strings.HasSuffix(source.pkgName, "_test") &&
 				!slices.ContainsFunc(pkgs, func(pkg *packages.Package) bool { return pkg.Name == source.pkgName && !isExternalTest(pkg) })
 			key := groupKey{filepath.Dir(file), inTest, external}
@@ -269,8 +269,8 @@ func (g *sourceGroup) oldType(name string) *ast.TypeSpec {
 	return nil
 }
 
-// addRebound adds the declarations that use a removed name and still compile, because it now means something else: a
-// builtin, for example. It returns false if it can't tell which one.
+// addRebound adds the declarations that use a removed name and still compile, because it now means something else, such as
+// a builtin. It returns false if it can't tell which one.
 func (fa *FileAnalyzer) addRebound(im *impact, g *sourceGroup, removed util.Set[string]) bool {
 	if removed.Len() == 0 {
 		return true
