@@ -35,7 +35,7 @@ func (fa *FileAnalyzer) classify(files []changedFile) impact {
 			found := fa.addPackageFile(&im, name.path, changed.origin, done[name.path])
 			found = fa.addEmbeddedFile(&im, name.path) || found
 			found = fa.addTestData(&im, name.path) || found
-			found = fa.addModuleFile(&im, name.path) || found
+			found = fa.addModuleFile(&im, name.path, changedFile{file, changed.old, changed.origin}) || found
 			known = known || found && name.exact
 		}
 		if !known {
@@ -277,12 +277,17 @@ func (fa *FileAnalyzer) addTestData(im *impact, file string) bool {
 	return false
 }
 
-// addModuleFile adds everything if a file decides which packages the module is built with.
-func (fa *FileAnalyzer) addModuleFile(im *impact, file string) bool {
+// addModuleFile adds everything if a file decides which packages the module is built with, unless comparing it shows
+// which ones changed. The path can be another one than that of the changed file, through a symlink.
+func (fa *FileAnalyzer) addModuleFile(im *impact, file string, changed changedFile) bool {
 	rel := fa.relativePath(file)
 	name := path.Base(rel)
 
-	known := rel == "go.mod" || rel == "go.sum" || rel == "vendor/modules.txt" || fa.index.goMods[file]
+	own := rel == "go.mod" || rel == "go.sum" || rel == "vendor/modules.txt"
+	if own && file == changed.path && fa.compareModuleFile(im, changed) {
+		return true
+	}
+	known := own || fa.index.goMods[file]
 	if name == "go.work" || name == "go.work.sum" {
 		// The go command looks for it in the folder of the module, and in every folder above.
 		folder := filepath.Dir(file)

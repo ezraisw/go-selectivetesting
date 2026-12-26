@@ -155,21 +155,10 @@ func replacedModules(dir string) []string {
 
 // workspaceModules returns the folders of the modules in the workspace of a folder.
 func workspaceModules(dir string) []string {
-	work := os.Getenv("GOWORK")
-	if work == "off" || dir == "" {
+	work := workspaceFile(dir)
+	if work == "" {
 		return nil
 	}
-	if work == "" {
-		for folder := dir; ; folder = filepath.Dir(folder) {
-			if work = filepath.Join(folder, "go.work"); exists(work) {
-				break
-			}
-			if folder == filepath.Dir(folder) {
-				return nil
-			}
-		}
-	}
-
 	data, err := os.ReadFile(work)
 	if err != nil {
 		return nil
@@ -183,6 +172,25 @@ func workspaceModules(dir string) []string {
 		dirs = append(dirs, absoluteFrom(filepath.Dir(work), use.Path))
 	}
 	return dirs
+}
+
+// workspaceFile returns the go.work file that the go command uses in a folder, or "" if there is none.
+func workspaceFile(dir string) string {
+	work := os.Getenv("GOWORK")
+	if work == "off" || dir == "" {
+		return ""
+	}
+	if work != "" {
+		return work
+	}
+	for folder := dir; ; folder = filepath.Dir(folder) {
+		if work = filepath.Join(folder, "go.work"); exists(work) {
+			return work
+		}
+		if folder == filepath.Dir(folder) {
+			return ""
+		}
+	}
 }
 
 func replacements(dir string, replaces []*modfile.Replace) []string {
