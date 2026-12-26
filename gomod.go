@@ -103,7 +103,7 @@ func otherStatements(file *modfile.File) []string {
 func differentHashes(old, current []byte) (map[string]bool, bool) {
 	read := func(content []byte) (map[string]string, bool) {
 		hashes := make(map[string]string) // By module and version.
-		for _, line := range strings.Split(string(content), "\n") {
+		for line := range strings.SplitSeq(string(content), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) == 0 {
 				continue

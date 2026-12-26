@@ -135,15 +135,17 @@ func readSource(name string, content []byte, packageName func(path string) strin
 					if spec.Path.Value != `"C"` {
 						continue
 					}
-					code := "C:"
+					var code strings.Builder
+					code.WriteString("C:")
 					for _, group := range []*ast.CommentGroup{d.Doc, spec.Doc} {
 						if group != nil {
 							for _, comment := range group.List {
-								code += "\n" + comment.Text
+								code.WriteString("\n")
+								code.WriteString(comment.Text)
 							}
 						}
 					}
-					s.directives = append(s.directives, code)
+					s.directives = append(s.directives, code.String())
 				case *ast.TypeSpec:
 					add("type", spec, spec.Name.Name)
 					own(d.Doc, spec.Doc)
@@ -250,7 +252,7 @@ func (p *printer) print(v reflect.Value) {
 			p.WriteString("nil ")
 			return
 		}
-		if ident, ok := v.Interface().(*ast.Ident); ok {
+		if ident, ok := reflect.TypeAssert[*ast.Ident](v); ok {
 			// The same name can mean another package. It can also be a field, for example, but that doesn't matter, because
 			// it only makes a difference if the imports of the file change.
 			fmt.Fprintf(p, "%s%q ", ident.Name, p.importPaths[ident.Name])
@@ -259,8 +261,8 @@ func (p *printer) print(v reflect.Value) {
 		p.print(v.Elem())
 	case reflect.Struct:
 		fmt.Fprintf(p, "%s{", v.Type().Name())
-		for i := range v.NumField() {
-			if field := v.Field(i); field.Type() == posType {
+		for _, field := range v.Fields() {
+			if field.Type() == posType {
 				// Whether there is a "=" in an alias, or "..." in a call, only shows in its position.
 				fmt.Fprintf(p, "%v ", field.Interface().(token.Pos).IsValid())
 			} else {

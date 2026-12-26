@@ -348,8 +348,8 @@ func containsInterface(t types.Type) bool {
 	case *types.Array:
 		return containsInterface(t.Elem())
 	case *types.Struct:
-		for i := 0; i < t.NumFields(); i++ {
-			if containsInterface(t.Field(i).Type()) {
+		for field := range t.Fields() {
+			if containsInterface(field.Type()) {
 				return true
 			}
 		}

@@ -12,11 +12,11 @@ func getUsedTypeNames(t types.Type) []*types.TypeName {
 	case *types.Chan:
 		typeNames = append(typeNames, getUsedTypeNames(ct.Elem())...)
 	case *types.Interface:
-		for i := 0; i < ct.NumExplicitMethods(); i++ {
-			typeNames = append(typeNames, getUsedTypeNames(ct.ExplicitMethod(i).Type())...)
+		for method := range ct.ExplicitMethods() {
+			typeNames = append(typeNames, getUsedTypeNames(method.Type())...)
 		}
-		for i := 0; i < ct.NumEmbeddeds(); i++ {
-			typeNames = append(typeNames, getUsedTypeNames(ct.EmbeddedType(i))...)
+		for embedded := range ct.EmbeddedTypes() {
+			typeNames = append(typeNames, getUsedTypeNames(embedded)...)
 		}
 	case *types.Map:
 		typeNames = append(typeNames, getUsedTypeNames(ct.Key())...)
@@ -33,20 +33,20 @@ func getUsedTypeNames(t types.Type) []*types.TypeName {
 	case *types.Slice:
 		typeNames = append(typeNames, getUsedTypeNames(ct.Elem())...)
 	case *types.Struct:
-		for i := 0; i < ct.NumFields(); i++ {
-			typeNames = append(typeNames, getUsedTypeNames(ct.Field(i).Type())...)
+		for field := range ct.Fields() {
+			typeNames = append(typeNames, getUsedTypeNames(field.Type())...)
 		}
 	case *types.Tuple:
-		for i := 0; i < ct.Len(); i++ {
-			typeNames = append(typeNames, getUsedTypeNames(ct.At(i).Type())...)
+		for v := range ct.Variables() {
+			typeNames = append(typeNames, getUsedTypeNames(v.Type())...)
 		}
 	case *types.TypeParam:
 		if obj := ct.Obj(); obj != nil {
 			typeNames = append(typeNames, ct.Obj())
 		}
 	case *types.Union:
-		for i := 0; i < ct.Len(); i++ {
-			typeNames = append(typeNames, getUsedTypeNames(ct.Term(i).Type())...)
+		for term := range ct.Terms() {
+			typeNames = append(typeNames, getUsedTypeNames(term.Type())...)
 		}
 	}
 	return typeNames

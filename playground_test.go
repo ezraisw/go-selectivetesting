@@ -95,8 +95,7 @@ func goInPlayground(t *testing.T, args ...string) []byte {
 	cmd.Dir = playgroundPath(t)
 	out, err := cmd.Output()
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, exitErr.Stderr)
 		}
 		t.Fatalf("go %s: %v", strings.Join(args, " "), err)
@@ -194,7 +193,7 @@ func expectations(t *testing.T, section string, all map[testID]struct{}) []expec
 	text, _, _ = strings.Cut(text, "\n## ")
 
 	var rows []expectation
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if !strings.HasPrefix(line, "| `") {
 			continue
 		}
@@ -418,9 +417,7 @@ func coverage(t *testing.T, all map[testID]struct{}) map[coveredBlock]map[testID
 	for pkg, names := range testsOf {
 		n++
 		prefix := filepath.Join(tmp, strconv.Itoa(n))
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 
@@ -452,7 +449,7 @@ func coverage(t *testing.T, all map[testID]struct{}) map[coveredBlock]map[testID
 				}
 				mut.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if len(failures) > 0 {
@@ -468,7 +465,7 @@ func readProfile(path string) ([]coveredBlock, error) {
 		return nil, err
 	}
 	var blocks []coveredBlock
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if line == "" || strings.HasPrefix(line, "mode:") || strings.HasSuffix(line, " 0") {
 			continue
 		}
@@ -552,7 +549,7 @@ func compareKnownMisses(t *testing.T, missed map[string]struct{}) {
 		t.Fatal(err)
 	}
 	known := make(map[string]struct{})
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		// Other platforms leave out some packages.
 		if line != "" && runsHere(t, line) {
 			known[line] = struct{}{}
@@ -641,9 +638,7 @@ func TestPlayground_Repeatable(t *testing.T) {
 	results := make([]string, 5)
 	var wg sync.WaitGroup
 	for i := range results {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			fa, err := newPlayground(dir)
 			if err != nil {
 				t.Errorf("loading the playground: %v", err)
@@ -654,7 +649,7 @@ func TestPlayground_Repeatable(t *testing.T) {
 				fmt.Fprintln(&result, row.change, sortedIDs(selectFiles(t, fa, row.change)))
 			}
 			results[i] = result.String()
-		}()
+		})
 	}
 	wg.Wait()
 	for i, result := range results {

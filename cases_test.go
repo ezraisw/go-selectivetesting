@@ -174,7 +174,7 @@ func applyCase(t *testing.T, folder, name, edit string) changeCase {
 
 	var changed []string // Given in the header, relative to the folder of the module.
 	links := make(map[string]string)
-	for _, line := range strings.Split(string(archive.Comment), "\n") {
+	for line := range strings.SplitSeq(string(archive.Comment), "\n") {
 		key, value, _ := strings.Cut(line, ":")
 		fields := strings.Fields(value)
 		switch key {

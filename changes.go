@@ -225,7 +225,7 @@ func embeds(pattern, file string) bool {
 		}
 		// The pattern matches a folder. That leaves out hidden files below it.
 		hidden := false
-		for _, name := range strings.Split(strings.TrimPrefix(file, part+"/"), "/") {
+		for name := range strings.SplitSeq(strings.TrimPrefix(file, part+"/"), "/") {
 			hidden = hidden || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 		}
 		return !hidden

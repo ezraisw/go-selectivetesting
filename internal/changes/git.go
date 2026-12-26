@@ -218,8 +218,7 @@ func openRepository(dir string) (*Repository, error) {
 }
 
 func noRepository(err error) error {
-	var gitErr *gitError
-	if errors.As(err, &gitErr) {
+	if gitErr, ok := errors.AsType[*gitError](err); ok {
 		// It can also belong to another user, for example in a container. Then git says how to allow that.
 		return fmt.Errorf("-since needs a git repository: %s", gitErr.stderr)
 	}
@@ -443,8 +442,7 @@ func (r *Repository) run(stdin []byte, args ...string) (stdout, stderr []byte, e
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
 	err = cmd.Run()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if _, ok := errors.AsType[*exec.ExitError](err); ok {
 		err = &gitError{args, strings.TrimSpace(errBuf.String())}
 	}
 	return outBuf.Bytes(), errBuf.Bytes(), err
@@ -456,13 +454,11 @@ func inParallel(functions ...func() error) error {
 	slots := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for i, function := range functions {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			errs[i] = function()
-		}()
+		})
 	}
 	wg.Wait()
 	return errors.Join(errs...)
