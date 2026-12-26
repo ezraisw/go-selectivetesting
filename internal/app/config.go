@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +36,7 @@ type miscUsage struct {
 
 type config struct {
 	Since             string          `json:"since"`
+	Diff              string          `json:"diff"`
 	RelativePath      string          `json:"relativePath"`
 	PrettyOutput      bool            `json:"prettyOutput"`
 	Patterns          commaSepStrings `json:"patterns"`
@@ -48,6 +51,34 @@ type config struct {
 	Groups            []group         `json:"groups"`
 	OutputEmptyGroups bool            `json:"outputEmptyGroups"`
 	MiscUsages        []miscUsage     `json:"miscUsages"`
+}
+
+// checkSources returns an error if the changes come from more than one place. It names them, because one of them may be
+// in the config file.
+func (cfg config) checkSources(inputPaths []string) error {
+	var used []string
+	if cfg.Since != "" {
+		used = append(used, "-since="+cfg.Since)
+	}
+	if cfg.Diff != "" {
+		used = append(used, "-diff="+cfg.Diff)
+	}
+	if len(inputPaths) > 0 {
+		used = append(used, inputPaths[0])
+	}
+	if len(used) < 2 {
+		return nil
+	}
+	last := len(used) - 1
+	return fmt.Errorf("use only one of -since, -diff and a list of files, not %s and %s", strings.Join(used[:last], ", "), used[last])
+}
+
+// readDiff reads the file of -diff.
+func readDiff(path string) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(os.Stdin)
+	}
+	return os.ReadFile(path)
 }
 
 func (cfg config) getBasePkg() (string, error) {

@@ -42,6 +42,7 @@ type FileAnalyzer struct {
 	ignore     []string
 	testAll    bool
 	since      string
+	diff       *diffSource
 
 	buildContext func() (*build.Context, error) // See askBuildContext, which it asks once.
 

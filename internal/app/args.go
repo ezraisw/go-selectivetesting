@@ -21,6 +21,7 @@ func parseArgs() (cfg config, notablePaths []string, err error) {
 	flag.StringVar(&cfgPath, "cfgpath", "", "Config file to use for command configuration.")
 
 	flag.StringVar(&cfgFromFlag.Since, "since", "", "Commit, branch or tag to compare with, such as origin/main. Finds the changes with git, instead of taking a list of files.")
+	flag.StringVar(&cfgFromFlag.Diff, "diff", "", "File with a unified diff to take the changes from, instead of a list of files. Use - for stdin. The files on disk have to be the new version. Paths in the diff are relative to -relativepath.")
 	flag.StringVar(&cfgFromFlag.RelativePath, "relativepath", "", "Relative path from current working directory for input files.")
 	flag.BoolVar(&cfgFromFlag.PrettyOutput, "prettyoutput", false, "Whether to output indented json. Will be ignored if -gotestrun is set.")
 	flag.Var(&cfgFromFlag.Patterns, "patterns", "Patterns to use for package search.")
@@ -60,6 +61,10 @@ func parseArgs() (cfg config, notablePaths []string, err error) {
 }
 
 func forAnalyzer(cfg config, inputPaths []string) (string, []string, []selectivetesting.Option, error) {
+	if err := cfg.checkSources(inputPaths); err != nil {
+		return "", nil, nil, err
+	}
+
 	basePkg, err := cfg.getBasePkg()
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("error while getting base package: %w", err)
@@ -93,6 +98,14 @@ func forAnalyzer(cfg config, inputPaths []string) (string, []string, []selective
 	options, err := cfg.asOptions(pathReplacements)
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("error setting options: %w", err)
+	}
+
+	if cfg.Diff != "" && !cfg.TestAll {
+		diff, err := readDiff(cfg.Diff)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("error reading the diff: %w", err)
+		}
+		options = append(options, selectivetesting.WithDiff(diff, inputBasePath))
 	}
 
 	return basePkg, absInputPaths, options, nil

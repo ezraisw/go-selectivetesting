@@ -43,6 +43,15 @@ func WithSince(ref string) Option {
 	}
 }
 
+// WithDiff selects the tests that are affected by the changes in a unified diff. The files on disk have to be the new
+// version. The paths in the diff are relative to baseDir. It replaces the list of files. Load fails if the diff can't be
+// read or doesn't match the files.
+func WithDiff(diff []byte, baseDir string) Option {
+	return func(fa *FileAnalyzer) {
+		fa.diff = &diffSource{diff, baseDir}
+	}
+}
+
 // WithIgnore adds patterns of files that don't affect tests. Changed files that no rule knows select every test, unless
 // they match one of these. A pattern without a slash matches the name of the file, one that ends in "/..." matches
 // everything below that folder, and any other matches the path from the folder of the module.

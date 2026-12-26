@@ -1,11 +1,15 @@
 package selectivetesting
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 
+	"github.com/ezraisw/go-selectivetesting/internal/patch"
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 )
 
@@ -38,19 +42,92 @@ func listedFiles(paths []string) []changedFile {
 // they come from git.
 func (fa *FileAnalyzer) findChanges() (*repository, error) {
 	fa.changed, fa.always = nil, impact{}
-	if fa.testAll {
-		return nil, nil // It doesn't matter what changed.
+	sources := 0
+	for _, used := range []bool{fa.since != "", fa.diff != nil, fa.notableFileNames.Len() > 0} {
+		if used {
+			sources++
+		}
 	}
-	if fa.since == "" {
+	if sources > 1 {
+		return nil, errors.New("use only one of WithSince, WithDiff and a list of files")
+	}
+
+	var repo *repository
+	var err error
+	switch {
+	case fa.testAll: // It doesn't matter what changed.
+	case fa.since != "":
+		repo, fa.changed, err = changesSince(fa.moduleDir, fa.since)
+	case fa.diff != nil:
+		fa.changed, err = changesFromDiff(fa.diff.content, fa.diff.baseDir)
+		if err == nil && len(fa.changed) == 0 && len(bytes.TrimSpace(fa.diff.content)) == 0 {
+			fa.always.notes = append(fa.always.notes, "the diff is empty, so nothing is selected. Check the command that wrote it")
+		}
+	default:
 		fa.changed = listedFiles(fa.notableFileNames.ToSlice())
-		return nil, nil
 	}
-	if fa.notableFileNames.Len() > 0 {
-		return nil, errors.New("use only one of WithSince and a list of files")
-	}
-	repo, files, err := changesSince(fa.moduleDir, fa.since)
-	fa.changed = files
 	return repo, err
+}
+
+// diffSource is a unified diff, and the folder that its paths start from.
+type diffSource struct {
+	content []byte
+	baseDir string
+}
+
+// changesFromDiff returns the files in a unified diff. The files on disk are the new version, and the old one comes from
+// undoing the diff.
+func changesFromDiff(diff []byte, baseDir string) ([]changedFile, error) {
+	parsed, err := patch.Parse(diff)
+	if err != nil {
+		return nil, err
+	}
+	base, err := filepath.Abs(baseDir)
+	if err != nil {
+		return nil, err
+	}
+	path := func(name string) string { return filepath.Join(base, filepath.FromSlash(name)) }
+
+	created := make(map[string]bool)
+	for _, f := range parsed {
+		created[f.New] = true
+	}
+	var files []changedFile
+	for _, f := range parsed {
+		if f.New != "" && !exists(path(f.New)) {
+			return nil, fmt.Errorf("the diff doesn't match: %s doesn't exist. The paths of a diff are relative to -relativepath", f.New)
+		}
+		if f.Old != "" && !created[f.Old] && exists(path(f.Old)) {
+			return nil, fmt.Errorf("the diff deletes %s, but it still exists", f.Old)
+		}
+
+		var old []byte
+		origin := compared
+		switch {
+		case f.Special || f.Binary && (needsContent(f.Old) || needsContent(f.New)):
+			origin = unreadable
+		case f.Old != "" && needsContent(f.Old):
+			var current []byte
+			if f.New != "" {
+				if current, err = os.ReadFile(path(f.New)); err != nil {
+					return nil, err
+				}
+			}
+			if old, err = f.Undo(current); err != nil {
+				return nil, fmt.Errorf("the diff doesn't match %s: %w", cmp.Or(f.New, f.Old), err)
+			}
+			if f.Old == f.New && filepath.Ext(f.Old) == ".go" && bytes.Equal(old, current) {
+				continue // Only its mode changed, which doesn't matter to the compiler.
+			}
+		}
+		if f.Old != "" {
+			files = append(files, changedFile{path(f.Old), old, origin})
+		}
+		if f.New != "" && f.New != f.Old {
+			files = append(files, changedFile{path: path(f.New), origin: origin})
+		}
+	}
+	return files, nil
 }
 
 // addNotComparable adds what the build uses, but git doesn't show changes of. It counts as changed on every run. Otherwise

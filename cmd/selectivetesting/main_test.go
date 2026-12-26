@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -321,6 +322,84 @@ func TestCLI_Since(t *testing.T) {
 	stdout, stderr, err = runCLIIn(t, dir, "", "-since=origin/main")
 	if err == nil || stdout != "" || !strings.Contains(stderr, `git doesn't know "origin/main"`) {
 		t.Errorf("error %v, stdout %q, stderr %q, want an error about the ref", err, stdout, stderr)
+	}
+}
+
+func TestCLI_Diff(t *testing.T) {
+	t.Parallel()
+	dir := demoRepo(t)
+	diff := git(t, dir, "diff")
+	diffPath := filepath.Join(t.TempDir(), "change.diff")
+	if err := os.WriteFile(diffPath, []byte(diff), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := writeConfig(t, `{"diff": "`+filepath.ToSlash(diffPath)+`", "patterns": ["./chain"]}`)
+
+	want := map[string]string{"default:example.com/demo/chain": "^(TestLeaf|TestMid|TestTop)$"}
+	for _, tt := range []struct {
+		name, dir, stdin string
+		args             []string
+	}{
+		{"stdin", dir, diff, []string{"-diff=-", "-patterns=./chain"}},
+		{"file", dir, "", []string{"-diff=" + diffPath, "-patterns=./chain"}},
+		{"config file", dir, "", []string{"-cfgpath=" + cfgPath}},
+		{"from another folder", filepath.Join(dir, "chain"), diff, []string{"-diff=-", "-relativepath=..", "-moduledir=..", "-patterns=./chain"}},
+	} {
+		stdout, stderr, err := runCLIIn(t, tt.dir, tt.stdin, tt.args...)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", tt.name, err, stderr)
+		}
+		if got := parseResult(t, stdout).runRegexes(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: run regexes = %v, want %v", tt.name, got, want)
+		}
+	}
+
+	// An empty diff is right if nothing changed, but also what a failed command leaves behind.
+	stdout, stderr, err := runCLIIn(t, dir, "", "-diff=-", "-patterns=./chain")
+	if err != nil {
+		t.Fatalf("empty diff: %v\n%s", err, stderr)
+	}
+	if got := parseResult(t, stdout).runRegexes(); len(got) != 0 {
+		t.Errorf("empty diff: run regexes = %v, want none", got)
+	}
+	if !strings.Contains(stderr, "note: the diff is empty") {
+		t.Errorf("empty diff: stderr = %q, want a note", stderr)
+	}
+
+	// -testall doesn't depend on the changes, so a missing diff must not stop it.
+	stdout, stderr, err = runCLIIn(t, dir, "", "-diff=missing.diff", "-testall", "-patterns=./chain")
+	if err != nil {
+		t.Errorf("-testall: %v\n%s", err, stderr)
+	} else if got := parseResult(t, stdout).runRegexes(); got["default:example.com/demo/chain"] != "^.*" {
+		t.Errorf("-testall: run regexes = %v, want all tests", got)
+	}
+}
+
+// Mistakes end with an error and without output, so that a script doesn't go on with an empty selection.
+func TestCLI_SourceErrors(t *testing.T) {
+	t.Parallel()
+	dir := demoRepo(t)
+	diff := git(t, dir, "diff")
+	since := writeConfig(t, `{"since": "main"}`)
+	for _, tt := range []struct {
+		name, stdin, want string
+		args              []string
+	}{
+		{"other version", strings.ReplaceAll(diff, "2 - 1", "3 - 1"), "the diff doesn't match chain/leaf.go: line ", []string{"-diff=-"}},
+		{"other folder", diff, "chain/leaf.go doesn't exist. The paths of a diff are relative to -relativepath", []string{"-diff=-", "-relativepath=chain"}},
+		{"missing diff", "", "missing.diff", []string{"-diff=missing.diff"}},
+		{"since and file", "", "use only one of -since, -diff and a list of files, not -since=main and chain/leaf.go", []string{"-cfgpath=" + since, "chain/leaf.go", "chain/mid.go"}},
+		{"since and diff", "", "not -since=main and -diff=-", []string{"-cfgpath=" + since, "-diff=-"}},
+		{"all", "", "not -since=main, -diff=- and chain/leaf.go", []string{"-cfgpath=" + since, "-diff=-", "chain/leaf.go"}},
+	} {
+		stdout, stderr, err := runCLIIn(t, dir, tt.stdin, tt.args...)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Errorf("%s: error = %v, want exit code 1", tt.name, err)
+		}
+		if stdout != "" || !strings.Contains(stderr, tt.want) {
+			t.Errorf("%s: stdout %q, stderr %q, want only an error with %q", tt.name, stdout, stderr, tt.want)
+		}
 	}
 }
 

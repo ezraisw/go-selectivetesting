@@ -341,7 +341,7 @@ func TestSince(t *testing.T) {
 	assertEqual(t, "with all tests", tests, []string{tempPkg + "/p.*"})
 
 	err := NewFileAnalyzer(tempPkg, []string{"p.go"}, WithModuleDir(filepath.Join(r.dir, "app")), WithSince("HEAD")).Load()
-	if want := "use only one of WithSince and a list of files"; err == nil || err.Error() != want {
+	if want := "use only one of WithSince, WithDiff and a list of files"; err == nil || err.Error() != want {
 		t.Errorf("error %v, want %q", err, want)
 	}
 	if err := NewFileAnalyzer(tempPkg, nil, WithModuleDir(filepath.Join(r.dir, "app")), WithSince("unknown")).Load(); err == nil {
