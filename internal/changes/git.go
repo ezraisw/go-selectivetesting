@@ -1,4 +1,4 @@
-package selectivetesting
+package changes
 
 import (
 	"bufio"
@@ -14,16 +14,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/ezraisw/go-selectivetesting/internal/util"
 )
 
-// repository is a git repository with a working tree. All paths in it are absolute and without symlinks.
-type repository struct {
+// Repository is a git repository with a working tree. All paths in it are absolute and without symlinks.
+type Repository struct {
 	root string
 	env  []string // For every git command.
 
 	shown      map[string]bool // The files that git knows, so that it shows if one changes.
 	hidden     []string        // The files that git ignores, or has another reason not to look at.
-	submodules []*repository
+	submodules []*Repository
 }
 
 const (
@@ -32,9 +34,9 @@ const (
 	noMode        = "000000" // The file doesn't exist on that side.
 )
 
-// changesSince returns every file that differs between the working tree and the commit where a ref and HEAD parted, in the
-// whole repository that contains a folder.
-func changesSince(dir, ref string) (*repository, []changedFile, error) {
+// Since returns every file that differs between the working tree and the commit where a ref and HEAD parted, in the whole
+// repository that contains a folder.
+func Since(dir, ref string) (*Repository, []File, error) {
 	repo, err := openRepository(dir)
 	if err != nil {
 		return nil, nil, err
@@ -53,7 +55,7 @@ func changesSince(dir, ref string) (*repository, []changedFile, error) {
 
 // changes returns what differs between the working tree and a commit, including files that git doesn't track yet. A
 // submodule is one change, whatever differs in it.
-func (r *repository) changes(base string) ([]rawChange, error) {
+func (r *Repository) changes(base string) ([]rawChange, error) {
 	var diff, untracked, ignored, tracked []byte
 	command := func(out *[]byte, args ...string) func() error {
 		return func() (err error) {
@@ -107,7 +109,7 @@ func (r *repository) changes(base string) ([]rawChange, error) {
 			if (file.assumed || file.skipped) && !seen[file.path] {
 				unchecked = append(unchecked, file)
 			}
-		case exists(filepath.Join(r.path(file.path), ".git")):
+		case util.Exists(filepath.Join(r.path(file.path), ".git")):
 			submodules = append(submodules, file)
 		default:
 			// It was not fetched, or its files are here without a repository. git shows no change of those.
@@ -126,7 +128,7 @@ func (r *repository) changes(base string) ([]rawChange, error) {
 	inSubmodules := make([]bool, len(submodules))
 	var lookInto []func() error
 	for i, file := range submodules {
-		submodule := &repository{root: r.path(file.path), env: without(r.env, repositoryVariables...)}
+		submodule := &Repository{root: r.path(file.path), env: without(r.env, repositoryVariables...)}
 		r.submodules = append(r.submodules, submodule)
 		lookInto = append(lookInto, func() error {
 			changes, err := submodule.changes("HEAD")
@@ -149,7 +151,7 @@ func (r *repository) changes(base string) ([]rawChange, error) {
 }
 
 // hideFolder adds the files of a folder that git doesn't look into.
-func (r *repository) hideFolder(folder string) error {
+func (r *Repository) hideFolder(folder string) error {
 	return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -165,21 +167,21 @@ func (r *repository) hideFolder(folder string) error {
 	})
 }
 
-// shows reports whether git shows if a file changes. It is false for a file that didn't exist when git was asked.
-func (r *repository) shows(path string) bool {
+// Shows reports whether git shows if a file changes. It is false for a file that didn't exist when git was asked.
+func (r *Repository) Shows(path string) bool {
 	for _, submodule := range r.submodules {
-		if isBelow(path, submodule.root) {
-			return submodule.shows(path)
+		if util.IsBelow(path, submodule.root) {
+			return submodule.Shows(path)
 		}
 	}
 	return r.shown[path]
 }
 
-// allHidden returns the files that git doesn't show changes of, also those in submodules.
-func (r *repository) allHidden() []string {
+// Hidden returns the files that git doesn't show changes of, also those in submodules.
+func (r *Repository) Hidden() []string {
 	hidden := slices.Clone(r.hidden)
 	for _, submodule := range r.submodules {
-		hidden = append(hidden, submodule.allHidden()...)
+		hidden = append(hidden, submodule.Hidden()...)
 	}
 	return hidden
 }
@@ -200,8 +202,8 @@ func without(env []string, names ...string) []string {
 	})
 }
 
-func openRepository(dir string) (*repository, error) {
-	r := &repository{root: dir, env: append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")} // Don't get in the way of other git commands.
+func openRepository(dir string) (*Repository, error) {
+	r := &Repository{root: dir, env: append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")} // Don't get in the way of other git commands.
 	if os.Getenv("GIT_DIR") != "" {
 		if err := r.keepWorkTree(); err != nil {
 			return nil, err
@@ -226,8 +228,8 @@ func noRepository(err error) error {
 
 // keepWorkTree handles GIT_DIR, which git sets for some hooks. git then takes the folder that it runs in as the top of the
 // working tree, and paths in the environment start there too. That is the folder of the user, not that of the module.
-func (r *repository) keepWorkTree() error {
-	here := &repository{env: r.env}
+func (r *Repository) keepWorkTree() error {
+	here := &Repository{env: r.env}
 	out, err := here.git(nil, "rev-parse", "--absolute-git-dir", "--show-toplevel")
 	if err != nil {
 		return noRepository(err)
@@ -235,7 +237,7 @@ func (r *repository) keepWorkTree() error {
 	gitDir, top, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
 
 	plain := without(r.env, "GIT_DIR", "GIT_WORK_TREE")
-	found, err := (&repository{root: r.root, env: plain}).git(nil, "rev-parse", "--absolute-git-dir")
+	found, err := (&Repository{root: r.root, env: plain}).git(nil, "rev-parse", "--absolute-git-dir")
 	if err == nil && strings.TrimSuffix(string(found), "\n") == gitDir && os.Getenv("GIT_WORK_TREE") == "" {
 		r.env = plain // git finds the same repository by itself, and knows its working tree better.
 		return nil
@@ -245,13 +247,13 @@ func (r *repository) keepWorkTree() error {
 }
 
 // path returns the absolute path of a file in the repository.
-func (r *repository) path(name string) string { return filepath.Join(r.root, filepath.FromSlash(name)) }
+func (r *Repository) path(name string) string { return filepath.Join(r.root, filepath.FromSlash(name)) }
 
-// contains reports whether an absolute path is in the repository.
-func (r *repository) contains(path string) bool { return path == r.root || isBelow(path, r.root) }
+// Contains reports whether an absolute path is in the repository.
+func (r *Repository) Contains(path string) bool { return path == r.root || util.IsBelow(path, r.root) }
 
 // mergeBase returns the last commit that a ref and HEAD have in common.
-func (r *repository) mergeBase(ref string) (string, error) {
+func (r *Repository) mergeBase(ref string) (string, error) {
 	unknown := fmt.Errorf(`git doesn't know %q. If it is a branch of a remote, fetch it first, for example with "git fetch origin main"`, ref)
 	if strings.HasPrefix(ref, "-") {
 		return "", unknown // No ref starts like this, but options do.
@@ -320,13 +322,13 @@ func parseTracked(line string) (trackedFile, error) {
 
 // compareUnchecked returns those files that really differ, out of the ones that git was told not to check. git knows them
 // as they are in the index, and the diff doesn't have them, so that is also what they were in the old commit.
-func (r *repository) compareUnchecked(files []trackedFile) ([]rawChange, error) {
+func (r *Repository) compareUnchecked(files []trackedFile) ([]rawChange, error) {
 	var changes []rawChange
 	var present []trackedFile
 	var names strings.Builder
 	for _, file := range files {
 		switch {
-		case !exists(r.path(file.path)):
+		case !util.Exists(r.path(file.path)):
 			if !file.skipped {
 				changes = append(changes, rawChange{path: file.path, oldMode: file.mode, newMode: noMode, oldID: file.id})
 			}
@@ -360,15 +362,15 @@ func (r *repository) compareUnchecked(files []trackedFile) ([]rawChange, error) 
 }
 
 // withOldContent reads the old content of the changed files that are compared by it.
-func (r *repository) withOldContent(changes []rawChange) ([]changedFile, error) {
-	var files []changedFile
+func (r *Repository) withOldContent(changes []rawChange) ([]File, error) {
+	var files []File
 	var ids strings.Builder
 	var needed []int // The files that the ids belong to.
 	for _, change := range changes {
-		file := changedFile{path: r.path(change.path), origin: compared}
+		file := File{Path: r.path(change.path), Origin: Compared}
 		switch {
 		case change.unreadable || isSpecial(change.oldMode) || isSpecial(change.newMode):
-			file.origin = unreadable
+			file.Origin = Unreadable
 		case change.oldMode != noMode && needsContent(change.path):
 			fmt.Fprintln(&ids, change.oldID)
 			needed = append(needed, len(files))
@@ -389,15 +391,15 @@ func (r *repository) withOldContent(changes []rawChange) ([]changedFile, error) 
 		header, err := reader.ReadString('\n')
 		fields := strings.Fields(header)
 		if err != nil || len(fields) != 3 {
-			return nil, fmt.Errorf("git can't read the old version of %s: %s", filepath.ToSlash(relativeTo(r.root, files[i].path)),
+			return nil, fmt.Errorf("git can't read the old version of %s: %s", filepath.ToSlash(util.RelativeTo(r.root, files[i].Path)),
 				strings.TrimSpace(header+" "+string(stderr)))
 		}
 		size, err := strconv.Atoi(fields[2])
 		if err != nil {
 			return nil, fmt.Errorf("git cat-file: unexpected output %q", header)
 		}
-		files[i].old = make([]byte, size)
-		if _, err := io.ReadFull(reader, files[i].old); err != nil {
+		files[i].Old = make([]byte, size)
+		if _, err := io.ReadFull(reader, files[i].Old); err != nil {
 			return nil, fmt.Errorf("git cat-file: %w", err)
 		}
 		if _, err := reader.Discard(1); err != nil {
@@ -408,12 +410,6 @@ func (r *repository) withOldContent(changes []rawChange) ([]changedFile, error) 
 }
 
 func isSpecial(mode string) bool { return mode == symlinkMode || mode == submoduleMode }
-
-// needsContent reports whether the old content of a file is of any use. All others are only known by their path.
-func needsContent(path string) bool {
-	name := path[strings.LastIndex(path, "/")+1:]
-	return strings.HasSuffix(name, ".go") || name == "go.mod" || name == "go.sum"
-}
 
 // split splits output that ends each part with a zero byte.
 func split(out []byte) []string {
@@ -435,12 +431,12 @@ func (e *gitError) Error() string {
 
 // git runs a git command at the top of the working tree and returns its output. Paths start there too. The error is a
 // *gitError, unless git can't be started.
-func (r *repository) git(stdin []byte, args ...string) ([]byte, error) {
+func (r *Repository) git(stdin []byte, args ...string) ([]byte, error) {
 	out, _, err := r.run(stdin, args...)
 	return out, err
 }
 
-func (r *repository) run(stdin []byte, args ...string) (stdout, stderr []byte, err error) {
+func (r *Repository) run(stdin []byte, args ...string) (stdout, stderr []byte, err error) {
 	var outBuf, errBuf bytes.Buffer
 	cmd := exec.Command("git", args...)
 	cmd.Dir, cmd.Env = r.root, r.env

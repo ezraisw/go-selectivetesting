@@ -7,6 +7,8 @@ import (
 	"runtime/debug"
 	"strconv"
 	"testing"
+
+	"github.com/ezraisw/go-selectivetesting/internal/gittest"
 )
 
 // maxParallel limits how many tests run at the same time. Most of them hold a whole module in memory, with everything it
@@ -19,12 +21,7 @@ func TestMain(m *testing.M) {
 		debug.SetMemoryLimit(5 << 30)
 	}
 
-	// Tests that use git must not depend on how it is set up here.
-	for _, name := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"} {
-		if err := os.Setenv(name, os.DevNull); err != nil {
-			panic(err)
-		}
-	}
+	gittest.IgnoreUserConfig()
 
 	flag.Parse()
 	parallel := flag.Lookup("test.parallel")

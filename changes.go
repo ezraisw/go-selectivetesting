@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
 )
@@ -19,23 +20,23 @@ var defaultIgnore = []string{"*.md", "LICENSE*", ".gitignore", ".editorconfig", 
 //
 // A change is unsure unless a rule says how to follow it. All rules that know a file are added together. If none does,
 // everything is affected, apart from files that can't matter.
-func (fa *FileAnalyzer) classify(files []changedFile) impact {
+func (fa *FileAnalyzer) classify(files []changes.File) impact {
 	var im impact
 	done := fa.compareGoFiles(&im, files)
 	for _, changed := range files {
-		abs, err := filepath.Abs(changed.path)
+		abs, err := filepath.Abs(changed.Path)
 		if err != nil {
-			abs = changed.path
+			abs = changed.Path
 		}
 		file := resolveFile(abs)
 
 		// Each rule has to run, so these can't be combined with ||.
 		known := fa.addMiscUsages(&im, abs, file)
 		for _, name := range append([]linkedPath{{file, true}}, fa.index.linksTo(file)...) {
-			found := fa.addPackageFile(&im, name.path, changed.origin, done[name.path])
+			found := fa.addPackageFile(&im, name.path, changed.Origin, done[name.path])
 			found = fa.addEmbeddedFile(&im, name.path) || found
 			found = fa.addTestData(&im, name.path) || found
-			found = fa.addModuleFile(&im, name.path, changedFile{file, changed.old, changed.origin}) || found
+			found = fa.addModuleFile(&im, name.path, changes.File{Path: file, Old: changed.Old, Origin: changed.Origin}) || found
 			known = known || found && name.exact
 		}
 		if !known {
@@ -47,15 +48,7 @@ func (fa *FileAnalyzer) classify(files []changedFile) impact {
 
 // relativePath returns the path of a file from the folder of the module, separated by slashes. It starts with "../" for
 // files outside of the module.
-func (fa *FileAnalyzer) relativePath(file string) string { return relativeTo(fa.index.dir, file) }
-
-func relativeTo(folder, file string) string {
-	rel, err := filepath.Rel(folder, file)
-	if err != nil {
-		return filepath.ToSlash(file)
-	}
-	return filepath.ToSlash(rel)
-}
+func (fa *FileAnalyzer) relativePath(file string) string { return util.RelativeTo(fa.index.dir, file) }
 
 // addMiscUsages adds what the configuration says about a file. The patterns can contain the path as the user sees it, so
 // that is matched too.
@@ -65,7 +58,7 @@ func (fa *FileAnalyzer) addMiscUsages(im *impact, abs, file string) bool {
 	}
 	// git gives the path without symlinks, but the user can have opened the module through one.
 	given, resolved := fa.moduleFolder()
-	paths := []string{abs, file, filepath.Join(given, filepath.FromSlash(relativeTo(resolved, file)))}
+	paths := []string{abs, file, filepath.Join(given, filepath.FromSlash(util.RelativeTo(resolved, file)))}
 	known := false
 	for _, miscUsage := range fa.miscUsages {
 		if !slices.ContainsFunc(paths, miscUsage.Regexp.MatchString) {
@@ -110,14 +103,14 @@ func (fa *FileAnalyzer) miscUserDecls(user MiscUser) []*decl {
 }
 
 // addPackageFile adds what a source file of a package affects. done says that compareGoFiles has added its declarations.
-func (fa *FileAnalyzer) addPackageFile(im *impact, file string, origin origin, done bool) bool {
+func (fa *FileAnalyzer) addPackageFile(im *impact, file string, origin changes.Origin, done bool) bool {
 	known := done
 	for _, f := range fa.index.files[file] {
 		known = true
 		if done && resolveFile(f.path) == file {
 			continue
 		}
-		if origin != listed && filepath.Ext(file) == ".go" {
+		if origin != changes.Listed && filepath.Ext(file) == ".go" {
 			// It could be compared, but wasn't: git ignores it, it didn't parse, or this package has it through a symlink.
 			fa.addDependents(im, f.pkg, f.path)
 		}
@@ -146,7 +139,7 @@ func (fa *FileAnalyzer) addPackageFile(im *impact, file string, origin origin, d
 			fa.addWholePackage(im, f.pkg, file)
 		}
 	}
-	if known || filepath.Ext(file) != ".go" || exists(file) {
+	if known || filepath.Ext(file) != ".go" || util.Exists(file) {
 		return known
 	}
 
@@ -154,7 +147,7 @@ func (fa *FileAnalyzer) addPackageFile(im *impact, file string, origin origin, d
 	for _, pkg := range fa.index.folders[filepath.Dir(file)] {
 		known = true
 		fa.addWholePackage(im, pkg, file)
-		if origin != listed {
+		if origin != changes.Listed {
 			fa.addDependents(im, pkg, file)
 		}
 	}
@@ -190,7 +183,7 @@ func isHeader(file string) bool {
 func (fa *FileAnalyzer) addEmbeddedFile(im *impact, file string) bool {
 	known := false
 	for folder := filepath.Dir(file); ; folder = filepath.Dir(folder) {
-		rel := relativeTo(folder, file)
+		rel := util.RelativeTo(folder, file)
 		matches := func(pattern string) bool { return embeds(pattern, rel) }
 
 		for _, pkg := range fa.index.folders[folder] {
@@ -242,7 +235,7 @@ func embeds(pattern, file string) bool {
 // addTestData adds the tests that can read a file below a testdata folder.
 func (fa *FileAnalyzer) addTestData(im *impact, file string) bool {
 	for _, m := range fa.index.modules {
-		parts := strings.Split(relativeTo(m.dir, file), "/")
+		parts := strings.Split(util.RelativeTo(m.dir, file), "/")
 		i := slices.Index(parts[:len(parts)-1], "testdata")
 		if i < 0 || parts[0] == ".." {
 			continue
@@ -268,7 +261,7 @@ func (fa *FileAnalyzer) addTestData(im *impact, file string) bool {
 
 		// There is no package next to it, so it can be for all packages below the folder that holds it.
 		for other, pkgs := range fa.index.folders {
-			if !isBelow(other, folder) {
+			if !util.IsBelow(other, folder) {
 				continue
 			}
 			for _, pkg := range pkgs {
@@ -285,19 +278,19 @@ func (fa *FileAnalyzer) addTestData(im *impact, file string) bool {
 
 // addModuleFile adds everything if a file decides which packages the module is built with, unless comparing it shows
 // which ones changed. The path can be another one than that of the changed file, through a symlink.
-func (fa *FileAnalyzer) addModuleFile(im *impact, file string, changed changedFile) bool {
+func (fa *FileAnalyzer) addModuleFile(im *impact, file string, changed changes.File) bool {
 	rel := fa.relativePath(file)
 	name := path.Base(rel)
 
 	own := rel == "go.mod" || rel == "go.sum" || rel == "vendor/modules.txt"
-	if own && file == changed.path && fa.compareModuleFile(im, changed) {
+	if own && file == changed.Path && fa.compareModuleFile(im, changed) {
 		return true
 	}
 	known := own || fa.index.goMods[file]
 	if name == "go.work" || name == "go.work.sum" {
 		// The go command looks for it in the folder of the module, and in every folder above.
 		folder := filepath.Dir(file)
-		known = folder == fa.index.dir || isBelow(fa.index.dir, folder)
+		known = folder == fa.index.dir || util.IsBelow(fa.index.dir, folder)
 	}
 	if work := os.Getenv("GOWORK"); filepath.IsAbs(work) {
 		known = known || strings.TrimSuffix(file, ".sum") == filepath.Join(resolveFolder(filepath.Dir(work)), filepath.Base(work))
@@ -323,7 +316,7 @@ func (fa *FileAnalyzer) addUnknownFile(im *impact, file string) {
 	if path.Ext(file) == ".go" {
 		return // The loader reports every Go file that the packages matched by the patterns depend on.
 	}
-	rel := relativeTo(m.dir, file)
+	rel := util.RelativeTo(m.dir, file)
 	if slices.ContainsFunc(slices.Concat(defaultIgnore, fa.ignore), func(pattern string) bool {
 		return util.MatchFilePattern(pattern, rel)
 	}) {

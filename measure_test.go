@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 )
 
 // TestMeasure shows how fast and how accurate the selection is on a real module. It checks nothing.
@@ -61,7 +63,7 @@ func TestMeasure(t *testing.T) {
 
 	var perFile, perDecl []float64
 	for i := 0; i < len(files); i += 4 {
-		perFile = append(perFile, share(fa.classify(listedFiles(files[i:i+1]))))
+		perFile = append(perFile, share(fa.classify(changes.FromList(files[i:i+1]))))
 
 		// The average of a file, so that long files don't count more than short ones.
 		sum, decls := 0.0, fa.graph.declsIn(files[i])

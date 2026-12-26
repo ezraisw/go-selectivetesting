@@ -184,7 +184,7 @@ func workspaceFile(dir string) string {
 		return work
 	}
 	for folder := dir; ; folder = filepath.Dir(folder) {
-		if work = filepath.Join(folder, "go.work"); exists(work) {
+		if work = filepath.Join(folder, "go.work"); util.Exists(work) {
 			return work
 		}
 		if folder == filepath.Dir(folder) {
@@ -288,7 +288,7 @@ type linkedPath struct {
 func (x *fileIndex) linksTo(file string) []linkedPath {
 	var paths []linkedPath
 	for _, l := range x.links() {
-		if l.target == file || isBelow(file, l.target) {
+		if l.target == file || util.IsBelow(file, l.target) {
 			paths = append(paths, linkedPath{filepath.Join(l.path, strings.TrimPrefix(file, l.target)), !x.holdsPackages(l.target)})
 		}
 	}
@@ -298,12 +298,12 @@ func (x *fileIndex) linksTo(file string) []linkedPath {
 // holdsPackages reports whether a path is a folder with packages or a local module, directly or further down.
 func (x *fileIndex) holdsPackages(path string) bool {
 	for _, m := range x.modules {
-		if m.dir == path || isBelow(m.dir, path) {
+		if m.dir == path || util.IsBelow(m.dir, path) {
 			return true
 		}
 	}
 	for folder := range x.folders {
-		if folder == path || isBelow(folder, path) {
+		if folder == path || util.IsBelow(folder, path) {
 			return true
 		}
 	}
@@ -319,7 +319,7 @@ func (x *fileIndex) moduleOf(file string) *localModule {
 			}
 		}
 		// A folder with its own go.mod is another module.
-		if exists(filepath.Join(folder, "go.mod")) || folder == filepath.Dir(folder) {
+		if util.Exists(filepath.Join(folder, "go.mod")) || folder == filepath.Dir(folder) {
 			return nil
 		}
 	}
@@ -341,7 +341,7 @@ func (x *fileIndex) isUnmatchedPackage(folder string) bool {
 
 // isInUnmatchedPackage reports whether the closest package above a file is one that isUnmatchedPackage describes.
 func (x *fileIndex) isInUnmatchedPackage(m *localModule, file string) bool {
-	for folder := filepath.Dir(file); folder == m.dir || isBelow(folder, m.dir); folder = filepath.Dir(folder) {
+	for folder := filepath.Dir(file); folder == m.dir || util.IsBelow(folder, m.dir); folder = filepath.Dir(folder) {
 		if x.isUnmatchedPackage(folder) {
 			return true
 		}
@@ -355,16 +355,6 @@ func (x *fileIndex) isInUnmatchedPackage(m *localModule, file string) bool {
 func hasTestFiles(folder string) bool {
 	files, err := filepath.Glob(filepath.Join(folder, "*_test.go"))
 	return err != nil || len(files) > 0
-}
-
-func exists(file string) bool {
-	_, err := os.Lstat(file)
-	return err == nil
-}
-
-// isBelow reports whether a path is somewhere below a folder.
-func isBelow(path, folder string) bool {
-	return strings.HasPrefix(path, strings.TrimSuffix(folder, string(filepath.Separator))+string(filepath.Separator)) && path != folder
 }
 
 // resolveFile returns the path that a file has in the index. Only its folder is resolved, because a symlink is a file of

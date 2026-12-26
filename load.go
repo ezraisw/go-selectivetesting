@@ -125,7 +125,7 @@ func moduleFolder(folder string) string {
 		return folder
 	}
 	for current := abs; ; current = filepath.Dir(current) {
-		if exists(filepath.Join(current, "go.mod")) {
+		if util.Exists(filepath.Join(current, "go.mod")) {
 			return current
 		}
 		if current == filepath.Dir(current) {

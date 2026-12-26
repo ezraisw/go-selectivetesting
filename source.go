@@ -2,47 +2,20 @@ package selectivetesting
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/ezraisw/go-selectivetesting/internal/patch"
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
 )
 
-// changedFile is a file that differs between two versions.
-type changedFile struct {
-	path   string
-	old    []byte // Its old content, if its origin is compared. nil if it didn't exist.
-	origin origin
-}
-
-// origin says where a changed file comes from, and so what is known about its old version.
-type origin int
-
-const (
-	listed     origin = iota // From a list of files, which doesn't say what they were like before.
-	compared                 // The old content is known.
-	unreadable               // The old content should be known, but isn't. What the file may have lost counts as well.
-)
-
-// listedFiles returns files that are only known by their path.
-func listedFiles(paths []string) []changedFile {
-	files := make([]changedFile, 0, len(paths))
-	for _, path := range paths {
-		files = append(files, changedFile{path: path})
-	}
-	return files
-}
-
 // findChanges finds the changed files before anything is loaded, so that mistakes show early. It returns the repository if
 // they come from git.
-func (fa *FileAnalyzer) findChanges() (*repository, error) {
+func (fa *FileAnalyzer) findChanges() (*changes.Repository, error) {
 	fa.changed, fa.always = nil, impact{}
 	sources := 0
 	for _, used := range []bool{fa.since != nil, fa.diff != nil, fa.notableFileNames.Len() > 0} {
@@ -54,21 +27,21 @@ func (fa *FileAnalyzer) findChanges() (*repository, error) {
 		return nil, errors.New("use only one of WithSince, WithDiff and a list of files")
 	}
 
-	var repo *repository
+	var repo *changes.Repository
 	var err error
 	switch {
 	case fa.testAll: // It doesn't matter what changed.
 	case fa.since != nil && *fa.since == "":
 		err = errors.New("WithSince needs a commit, branch or tag")
 	case fa.since != nil:
-		repo, fa.changed, err = changesSince(fa.moduleDir, *fa.since)
+		repo, fa.changed, err = changes.Since(fa.moduleDir, *fa.since)
 	case fa.diff != nil:
-		fa.changed, err = changesFromDiff(fa.diff.content, fa.diff.baseDir)
+		fa.changed, err = changes.FromDiff(fa.diff.content, fa.diff.baseDir)
 		if err == nil && len(fa.changed) == 0 && len(bytes.TrimSpace(fa.diff.content)) == 0 {
 			fa.always.notes = append(fa.always.notes, "the diff is empty, so nothing is selected. Check the command that wrote it")
 		}
 	default:
-		fa.changed = listedFiles(fa.notableFileNames.ToSlice())
+		fa.changed = changes.FromList(fa.notableFileNames.ToSlice())
 	}
 	return repo, err
 }
@@ -79,72 +52,9 @@ type diffSource struct {
 	baseDir string
 }
 
-// changesFromDiff returns the files in a unified diff. The files on disk are the new version, and the old one comes from
-// undoing the diff.
-func changesFromDiff(diff []byte, baseDir string) ([]changedFile, error) {
-	parsed, err := patch.Parse(diff)
-	if err != nil {
-		return nil, err
-	}
-	base, err := filepath.Abs(baseDir)
-	if err != nil {
-		return nil, err
-	}
-	path := func(name string) string {
-		if name = filepath.FromSlash(name); filepath.IsAbs(name) {
-			return name
-		}
-		return filepath.Join(base, name)
-	}
-
-	created := make(map[string]bool)
-	for _, f := range parsed {
-		created[f.New] = true
-	}
-	// A file system can take "A.go" and "a.go" for the same file. Then it exists under its old name too.
-	sameFile := func(f patch.File) bool {
-		old, err1 := os.Stat(path(f.Old))
-		current, err2 := os.Stat(path(f.New))
-		return strings.EqualFold(f.Old, f.New) && err1 == nil && err2 == nil && os.SameFile(old, current)
-	}
-	var files []changedFile
-	for _, f := range parsed {
-		if f.New != "" && !exists(path(f.New)) {
-			return nil, fmt.Errorf("the diff doesn't match: %s doesn't exist. The paths of a diff are relative to -relativepath", f.New)
-		}
-		if f.Old != "" && !created[f.Old] && exists(path(f.Old)) && !sameFile(f) {
-			return nil, fmt.Errorf("the diff deletes %s, but it still exists", f.Old)
-		}
-
-		var old []byte
-		origin := compared
-		switch {
-		case f.Special || f.Binary && (needsContent(f.Old) || needsContent(f.New)):
-			origin = unreadable
-		case f.Old != "" && needsContent(f.Old):
-			var current []byte
-			if f.New != "" {
-				if current, err = os.ReadFile(path(f.New)); err != nil {
-					return nil, err
-				}
-			}
-			if old, err = f.Undo(current); err != nil {
-				return nil, fmt.Errorf("the diff doesn't match %s: %w", cmp.Or(f.New, f.Old), err)
-			}
-		}
-		if f.Old != "" {
-			files = append(files, changedFile{path(f.Old), old, origin})
-		}
-		if f.New != "" && f.New != f.Old {
-			files = append(files, changedFile{path: path(f.New), origin: origin})
-		}
-	}
-	return files, nil
-}
-
 // addNotComparable adds what the build uses, but git doesn't show changes of. It counts as changed on every run. Otherwise
 // changes in generated files, for example, could go untested without anyone noticing.
-func (fa *FileAnalyzer) addNotComparable(repo *repository) {
+func (fa *FileAnalyzer) addNotComparable(repo *changes.Repository) {
 	if len(fa.changed) == 0 {
 		// For example on the main branch itself, after merging.
 		fa.always.notes = append(fa.always.notes, fmt.Sprintf("nothing changed since the last commit that %q and HEAD have in common", *fa.since))
@@ -156,7 +66,7 @@ func (fa *FileAnalyzer) addNotComparable(repo *repository) {
 		work = resolveFile(work)
 		used.Add(work)
 	}
-	for _, file := range repo.allHidden() {
+	for _, file := range repo.Hidden() {
 		if fa.isData(file) {
 			used.Add(file)
 		}
@@ -164,12 +74,12 @@ func (fa *FileAnalyzer) addNotComparable(repo *repository) {
 
 	outside := make(map[*localModule]bool)
 	for _, m := range fa.index.modules {
-		outside[m] = !repo.contains(m.dir)
+		outside[m] = !repo.Contains(m.dir)
 	}
 	var hidden []string
 	for file := range used {
 		// A symlink can lead out of the repository. If the whole module is outside, that is covered below.
-		if !repo.shows(file) && (repo.contains(file) || file == work || !outside[fa.index.moduleOf(file)]) {
+		if !repo.Shows(file) && (repo.Contains(file) || file == work || !outside[fa.index.moduleOf(file)]) {
 			hidden = append(hidden, file)
 		}
 	}
@@ -184,7 +94,7 @@ func (fa *FileAnalyzer) addNotComparable(repo *repository) {
 		case fa.isExempt(file):
 			exempt = append(exempt, fa.relativePath(file))
 		default:
-			fa.changed = append(fa.changed, changedFile{path: file, origin: unreadable})
+			fa.changed = append(fa.changed, changes.File{Path: file, Origin: changes.Unreadable})
 			counted = append(counted, fa.relativePath(file))
 		}
 	}
@@ -213,10 +123,10 @@ func (fa *FileAnalyzer) addNotComparable(repo *repository) {
 
 // builtFiles returns the files that the packages in the graph are built from, apart from those that can't change without
 // go.mod or another version of Go: vendored packages, downloaded modules and the standard library.
-func (fa *FileAnalyzer) builtFiles(repo *repository) util.Set[string] {
+func (fa *FileAnalyzer) builtFiles(repo *changes.Repository) util.Set[string] {
 	files := util.NewSet[string]()
 	add := func(pkg *packages.Package, file string) {
-		if isLocal(pkg) || repo.contains(file) {
+		if isLocal(pkg) || repo.Contains(file) {
 			files.Add(file)
 		}
 	}
@@ -258,9 +168,9 @@ func (fa *FileAnalyzer) isData(file string) bool {
 // the change is unknown.
 func (fa *FileAnalyzer) checkDeletions() {
 	base := resolveFolder(fa.diff.baseDir)
-	if len(fa.changed) == 0 || slices.ContainsFunc(fa.changed, func(file changedFile) bool {
-		folder := resolveFolder(filepath.Dir(file.path))
-		return exists(file.path) || len(fa.index.folders[folder]) > 0 || folder != base && exists(folder)
+	if len(fa.changed) == 0 || slices.ContainsFunc(fa.changed, func(file changes.File) bool {
+		folder := resolveFolder(filepath.Dir(file.Path))
+		return util.Exists(file.Path) || len(fa.index.folders[folder]) > 0 || folder != base && util.Exists(folder)
 	}) {
 		return
 	}
@@ -273,7 +183,7 @@ func (fa *FileAnalyzer) checkDeletions() {
 func (fa *FileAnalyzer) isExempt(file string) bool {
 	paths := []string{fa.relativePath(file)}
 	if m := fa.index.moduleOf(file); m != nil {
-		paths = append(paths, relativeTo(m.dir, file))
+		paths = append(paths, util.RelativeTo(m.dir, file))
 	}
 	return slices.ContainsFunc(fa.ignore, func(pattern string) bool {
 		return slices.ContainsFunc(paths, func(path string) bool { return util.MatchFilePattern(pattern, path) })

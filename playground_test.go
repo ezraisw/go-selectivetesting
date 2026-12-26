@@ -22,6 +22,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
+	"github.com/ezraisw/go-selectivetesting/internal/gittest"
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/txtar"
 )
@@ -83,7 +85,7 @@ func selectFiles(t *testing.T, fa *FileAnalyzer, paths ...string) map[testID]str
 
 // selectPaths returns the tests selected for changed files, given by absolute path.
 func selectPaths(fa *FileAnalyzer, paths ...string) map[testID]struct{} {
-	return fa.follow(fa.classify(listedFiles(paths)))
+	return fa.follow(fa.classify(changes.FromList(paths)))
 }
 
 // goInPlayground runs a go command in the playground and returns its standard output.
@@ -295,13 +297,13 @@ func editNames(t *testing.T) []string {
 }
 
 // applyEdit makes an edit of testdata/edits in a copy of the playground, and returns the changed files.
-func applyEdit(t *testing.T, dir, name string) []changedFile {
+func applyEdit(t *testing.T, dir, name string) []changes.File {
 	t.Helper()
 	archive, err := txtar.ParseFile(editPath(name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var changed []changedFile
+	var changed []changes.File
 	for _, file := range archive.Files {
 		changed = append(changed, writeChange(t, dir, file.Name, file.Data))
 	}
@@ -317,16 +319,16 @@ func TestPlayground_Edits(t *testing.T) {
 		named = append(named, row.change)
 		t.Run(row.change, func(t *testing.T) {
 			t.Parallel()
-			r := newRepo(t, nil)
-			if err := os.CopyFS(r.dir, os.DirFS(playgroundPath(t))); err != nil {
+			r := gittest.New(t, nil)
+			if err := os.CopyFS(r.Dir, os.DirFS(playgroundPath(t))); err != nil {
 				t.Fatal(err)
 			}
-			r.commit("shop")
-			applyEdit(t, r.dir, row.change)
+			r.Commit("shop")
+			applyEdit(t, r.Dir, row.change)
 
 			check := func(source Option) {
 				t.Helper()
-				fa := NewFileAnalyzer(playgroundPkg, nil, WithModuleDir(r.dir), source)
+				fa := NewFileAnalyzer(playgroundPkg, nil, WithModuleDir(r.Dir), source)
 				if err := fa.Load(); err != nil {
 					t.Fatal(err)
 				}
@@ -334,8 +336,8 @@ func TestPlayground_Edits(t *testing.T) {
 				assertEqual(t, "notes", append([]string{}, fa.Notes()...), []string{})
 			}
 			check(WithSince("HEAD"))
-			r.git("add", "-A") // A diff has no untracked files.
-			check(WithDiff(r.diff("HEAD"), r.dir))
+			r.Git("add", "-A") // A diff has no untracked files.
+			check(WithDiff(r.Diff("HEAD"), r.Dir))
 		})
 	}
 	sort.Strings(named)
@@ -373,7 +375,7 @@ func TestPlayground_Comparison(t *testing.T) {
 			functions++
 			body := fset.Position(fn.Body.Lbrace).Offset + 1
 			old := string(content[:body]) + " _ = 0;" + string(content[body:])
-			selected := sortedIDs(fa.follow(fa.classify([]changedFile{{file, []byte(old), compared}})))
+			selected := sortedIDs(fa.follow(fa.classify([]changes.File{{Path: file, Old: []byte(old), Origin: changes.Compared}})))
 			assertEqual(t, fa.relativePath(file)+": "+d.name, selected, sortedIDs(fa.follow(impact{decls: []*decl{d}})))
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 )
 
 // oldInitializers returns which variables of the old version of p/p.go could run code. Its other files, and those of
@@ -13,16 +15,16 @@ func oldInitializers(t *testing.T, fa *FileAnalyzer, old string, changed ...stri
 	t.Helper()
 	dir := fa.moduleDir
 	file := filepath.Join(dir, "p", "p.go")
-	changes := []changedFile{{file, []byte(old), compared}}
+	files := []changes.File{{Path: file, Old: []byte(old), Origin: changes.Compared}}
 	for _, name := range changed {
-		changes = append(changes, changedFile{path: filepath.Join(dir, filepath.FromSlash(name)), origin: unreadable})
+		files = append(files, changes.File{Path: filepath.Join(dir, filepath.FromSlash(name)), Origin: changes.Unreadable})
 	}
 	source, err := readSource(file, []byte(old), fa.loaded.packageName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pkgs := fa.index.folders[filepath.Dir(resolveFile(file))]
-	o := &oldPackage{files: []*sourceFile{source}, pkg: pkgs[0], changed: changedPaths(changes), loaded: fa.loaded}
+	o := &oldPackage{files: []*sourceFile{source}, pkg: pkgs[0], changed: changedPaths(files), loaded: fa.loaded}
 
 	runs := make(map[string]bool)
 	for i := range source.decls {

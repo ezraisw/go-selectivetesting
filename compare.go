@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
 )
@@ -33,7 +34,7 @@ type sourceGroup struct {
 
 // compareGoFiles adds what changed in the declarations of the Go files whose old content is known. It returns the paths
 // of the files that it could compare, resolved like those in the index.
-func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[string]bool {
+func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changes.File) map[string]bool {
 	type groupKey struct {
 		folder           string
 		inTest, external bool
@@ -42,8 +43,8 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 	groups := make(map[groupKey]*sourceGroup)
 	goroot := ""
 	for _, changed := range files {
-		file := resolveFile(changed.path)
-		if changed.origin != compared || filepath.Ext(file) != ".go" || isSymlink(file) {
+		file := resolveFile(changed.Path)
+		if changed.Origin != changes.Compared || filepath.Ext(file) != ".go" || isSymlink(file) {
 			continue
 		}
 		pkgs := slices.DeleteFunc(slices.Clone(fa.index.folders[filepath.Dir(file)]), func(pkg *packages.Package) bool {
@@ -59,7 +60,7 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 		}
 		goroot = ctx.GOROOT
 
-		oldFile, err := fa.readOld(ctx, file, changed.old)
+		oldFile, err := fa.readOld(ctx, file, changed.Old)
 		if err != nil {
 			continue
 		}
@@ -90,8 +91,8 @@ func (fa *FileAnalyzer) compareGoFiles(im *impact, files []changedFile) map[stri
 		}
 	}
 	changed := changedPaths(files)
-	otherModules := slices.ContainsFunc(files, func(file changedFile) bool {
-		return slices.Contains([]string{"go.mod", "go.work"}, filepath.Base(file.path))
+	otherModules := slices.ContainsFunc(files, func(file changes.File) bool {
+		return slices.Contains([]string{"go.mod", "go.work"}, filepath.Base(file.Path))
 	})
 	for key, g := range groups {
 		old := &oldPackage{files: g.old, changed: changed, loaded: fa.loaded, goroot: goroot, otherModules: otherModules}

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 	"github.com/ezraisw/go-selectivetesting/internal/util"
 )
 
@@ -48,7 +49,7 @@ type FileAnalyzer struct {
 	moduleFolder func() (given, resolved string) // The folder of WithModuleDir, with and without symlinks.
 
 	// Set by Load.
-	changed   []changedFile
+	changed   []changes.File
 	always    impact // What Load adds to the impact of the changed files, see addNotComparable and checkDeletions.
 	loaded    *loaded
 	graph     *graph
@@ -95,7 +96,7 @@ func (fa *FileAnalyzer) Load() error {
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(fa.changed, func(file changedFile) bool { return file.origin == compared }) {
+	if slices.ContainsFunc(fa.changed, func(file changes.File) bool { return file.Origin == changes.Compared }) {
 		// Ask while the packages load. If it fails, classify gets the error.
 		go func() { _, _ = fa.buildContext() }()
 	}

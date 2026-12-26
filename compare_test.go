@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 )
 
 // everyStartup are the tests in startup.txtar that depend on package p.
@@ -150,9 +152,13 @@ func TestCompare_CgoOff(t *testing.T) {
 		"p/p.go":      "package p\n",
 		"p/p_test.go": "package p" + emptyTest,
 	})
-	changed := changedFile{filepath.Join(dir, "p", "c.go"), []byte("package p\n\nimport \"C\"\n\nfunc init() { old() }\n"), compared}
+	changed := changes.File{
+		Path:   filepath.Join(dir, "p", "c.go"),
+		Old:    []byte("package p\n\nimport \"C\"\n\nfunc init() { old() }\n"),
+		Origin: changes.Compared,
+	}
 	fa := loadModule(t, dir)
-	assertEqual(t, "selected tests", sortedIDs(fa.follow(fa.classify([]changedFile{changed}))), []string{})
+	assertEqual(t, "selected tests", sortedIDs(fa.follow(fa.classify([]changes.File{changed}))), []string{})
 }
 
 // The other rules see a file that is compared too, although nothing changed in its declarations.
@@ -164,7 +170,7 @@ func TestCompare_MiscUsages(t *testing.T) {
 		"p/p_test.go": "package p" + emptyTest,
 		"q/q_test.go": "package q" + emptyTest,
 	})
-	changed := []changedFile{{filepath.Join(dir, "p", "p.go"), []byte(old), compared}}
+	changed := []changes.File{{Path: filepath.Join(dir, "p", "p.go"), Old: []byte(old), Origin: changes.Compared}}
 	assertEqual(t, "without the setting", sortedIDs(func() map[testID]struct{} {
 		fa := loadModule(t, dir)
 		return fa.follow(fa.classify(changed))
@@ -196,8 +202,8 @@ func TestCompare_Unreadable(t *testing.T) {
 		"p/p_test.go":    all[:1],
 		"p/gone_test.go": all[:1],
 	} {
-		file := changedFile{path: filepath.Join(dir, filepath.FromSlash(name)), origin: unreadable}
-		assertEqual(t, name, sortedIDs(fa.follow(fa.classify([]changedFile{file}))), want)
+		file := changes.File{Path: filepath.Join(dir, filepath.FromSlash(name)), Origin: changes.Unreadable}
+		assertEqual(t, name, sortedIDs(fa.follow(fa.classify([]changes.File{file}))), want)
 	}
 }
 
@@ -219,6 +225,6 @@ func TestBuildContext(t *testing.T) {
 	}
 	fa := loadModule(t, dir)
 	fa.buildFlags = []string{"-unknown"}
-	file := changedFile{filepath.Join(dir, "m.go"), []byte("package m\n"), compared}
-	assertEqual(t, "without settings", sortedIDs(fa.follow(fa.classify([]changedFile{file}))), []string{tempPkg + ".TestIt"})
+	file := changes.File{Path: filepath.Join(dir, "m.go"), Old: []byte("package m\n"), Origin: changes.Compared}
+	assertEqual(t, "without settings", sortedIDs(fa.follow(fa.classify([]changes.File{file}))), []string{tempPkg + ".TestIt"})
 }

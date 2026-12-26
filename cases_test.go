@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 	"golang.org/x/tools/txtar"
 )
 
@@ -123,29 +124,29 @@ type changeCase struct {
 	basePkg    string // The module in dir, unless the case says otherwise.
 	patterns   []string
 	buildFlags []string
-	testArgs   []string      // What go test needs to run the module.
-	changed    []changedFile // With their old content.
-	usesCgo    bool          // Or something that needs it.
+	testArgs   []string       // What go test needs to run the module.
+	changed    []changes.File // With their old content.
+	usesCgo    bool           // Or something that needs it.
 }
 
 // paths returns the changed files without their old content.
 func (c changeCase) paths() []string {
 	var paths []string
 	for _, file := range c.changed {
-		paths = append(paths, file.path)
+		paths = append(paths, file.Path)
 	}
 	return paths
 }
 
 // writeChange writes a file, or removes it if the new content is DELETE. It returns the file with its old content.
-func writeChange(t *testing.T, root, name string, data []byte) changedFile {
+func writeChange(t *testing.T, root, name string, data []byte) changes.File {
 	t.Helper()
 	path := filepath.Join(root, filepath.FromSlash(name))
 	old, err := os.ReadFile(path)
 	if err != nil {
 		old = nil
 	}
-	file := changedFile{path: path, old: old, origin: compared}
+	file := changes.File{Path: path, Old: old, Origin: changes.Compared}
 	if strings.TrimSpace(string(data)) == "DELETE" {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
@@ -236,7 +237,7 @@ func applyCase(t *testing.T, folder, name, edit string) changeCase {
 	if changed != nil {
 		c.changed = nil
 		for _, path := range changed {
-			c.changed = append(c.changed, changedFile{path: filepath.Join(c.dir, filepath.FromSlash(path)), origin: compared})
+			c.changed = append(c.changed, changes.File{Path: filepath.Join(c.dir, filepath.FromSlash(path)), Origin: changes.Compared})
 		}
 	}
 	return c
@@ -327,7 +328,7 @@ func TestClassify_ManyUnknownFiles(t *testing.T) {
 		changed = append(changed, filepath.Join(dir, "assets", fmt.Sprintf("%d.txt", i)))
 	}
 	start := time.Now()
-	if im := fa.classify(listedFiles(changed)); len(im.everything) != len(changed) {
+	if im := fa.classify(changes.FromList(changed)); len(im.everything) != len(changed) {
 		t.Errorf("%d reasons to select everything, want %d", len(im.everything), len(changed))
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {

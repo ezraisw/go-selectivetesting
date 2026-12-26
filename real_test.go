@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 )
 
 // knownByList are the edits in testdata/cases with tests that fail, but that a list of files doesn't select. The README
@@ -82,11 +84,11 @@ func (c changeCase) missedTests(t *testing.T, before map[string]bool) (byCompari
 	}
 	t.Logf("%d of %d tests fail: %v", len(failing), len(everything), failing)
 
-	missed := func(files []changedFile) []string {
+	missed := func(files []changes.File) []string {
 		selected := shortIDs(fa.follow(fa.classify(files)))
 		return slices.DeleteFunc(slices.Clone(failing), func(test string) bool { return slices.Contains(selected, test) })
 	}
-	return missed(c.changed), missed(listedFiles(c.paths()))
+	return missed(c.changed), missed(changes.FromList(c.paths()))
 }
 
 // passingTests runs the tests of the module as it is now, and returns those that pass, in the form of changeCases.

@@ -7,30 +7,31 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/go/packages"
 )
 
 // compareModuleFile adds the dependents of the modules that differ between both versions of go.mod, go.sum or
 // vendor/modules.txt. It returns false if the difference can affect everything.
-func (fa *FileAnalyzer) compareModuleFile(im *impact, file changedFile) bool {
-	if file.origin != compared {
+func (fa *FileAnalyzer) compareModuleFile(im *impact, file changes.File) bool {
+	if file.Origin != changes.Compared {
 		return false
 	}
-	current, err := os.ReadFile(file.path)
+	current, err := os.ReadFile(file.Path)
 	if err != nil && !os.IsNotExist(err) {
 		return false
 	}
 
 	var modules map[string]bool
 	ok := true
-	switch filepath.Base(file.path) {
+	switch filepath.Base(file.Path) {
 	case "go.mod":
-		modules, ok = differentRequirements(file.old, current)
+		modules, ok = differentRequirements(file.Old, current)
 		// In a workspace, the versions depend on all of its modules.
 		ok = ok && workspaceFile(fa.index.dir) == ""
 	case "go.sum":
-		modules, ok = differentHashes(file.old, current)
+		modules, ok = differentHashes(file.Old, current)
 	default:
 		// The changes in vendor/modules.txt that matter are also in go.mod, or in the vendored files.
 	}

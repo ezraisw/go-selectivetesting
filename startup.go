@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
+	"github.com/ezraisw/go-selectivetesting/internal/util"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -26,10 +28,10 @@ type oldPackage struct {
 }
 
 // changedPaths returns the resolved paths of changed files, and of their folders.
-func changedPaths(files []changedFile) map[string]bool {
+func changedPaths(files []changes.File) map[string]bool {
 	paths := make(map[string]bool)
 	for _, file := range files {
-		path := resolveFile(file.path)
+		path := resolveFile(file.Path)
 		paths[path], paths[filepath.Dir(path)] = true, true
 	}
 	return paths
@@ -132,7 +134,7 @@ func (o *oldPackage) affectsOthers(pkg *packages.Package, inTest bool) bool {
 }
 
 func (o *oldPackage) isStandard(pkg *packages.Package) bool {
-	return len(pkg.GoFiles) > 0 && isBelow(pkg.GoFiles[0], filepath.Join(o.goroot, "src"))
+	return len(pkg.GoFiles) > 0 && util.IsBelow(pkg.GoFiles[0], filepath.Join(o.goroot, "src"))
 }
 
 // canHaveChanged reports whether a package can have been different in the old version.

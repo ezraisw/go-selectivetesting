@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ezraisw/go-selectivetesting/internal/changes"
 )
 
 const depsMod = `module example.com/m
@@ -105,13 +107,13 @@ go 1.26
 		{"modules.txt", "vendor/modules.txt", []byte("# example.com/one v1.0.0\n"), nothing},
 		{"go.mod of another module", "one/go.mod", []byte("module example.com/one\n\ngo 1.25\n"), everything},
 	} {
-		changed := []changedFile{{filepath.Join(dir, filepath.FromSlash(c.file)), c.old, compared}}
+		changed := []changes.File{{Path: filepath.Join(dir, filepath.FromSlash(c.file)), Old: c.old, Origin: changes.Compared}}
 		assertEqual(t, c.what, sortedIDs(fa.follow(fa.classify(changed))), c.want)
 	}
 
 	for _, name := range []string{"go.mod", "go.sum", "vendor/modules.txt"} {
-		for _, origin := range []origin{listed, unreadable} {
-			changed := []changedFile{{path: filepath.Join(dir, filepath.FromSlash(name)), origin: origin}}
+		for _, origin := range []changes.Origin{changes.Listed, changes.Unreadable} {
+			changed := []changes.File{{Path: filepath.Join(dir, filepath.FromSlash(name)), Origin: origin}}
 			assertEqual(t, name+" without its old content", sortedIDs(fa.follow(fa.classify(changed))), everything)
 		}
 	}
@@ -129,7 +131,7 @@ func TestCompareModuleFile_Everything(t *testing.T) {
 		dir := writeModule(t, files)
 		fa := loadModule(t, dir)
 		old := []byte(strings.Replace(files["go.mod"], "one v1.1.0", "one v1.0.0", 1))
-		changed := []changedFile{{filepath.Join(dir, "go.mod"), old, compared}}
+		changed := []changes.File{{Path: filepath.Join(dir, "go.mod"), Old: old, Origin: changes.Compared}}
 		assertEqual(t, name, sortedIDs(fa.follow(fa.classify(changed))), []string{tempPkg + "/a.TestIt", tempPkg + "/b.TestIt"})
 	}
 }
